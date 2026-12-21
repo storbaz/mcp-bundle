@@ -10,7 +10,7 @@
     {
       "id": "hello",
       "path": "skills/hello/SKILL.md",
-      "sha256": "fa2b9b495b6f59060b4a747971724c800cde3535cded69f56872375061ebc549",
+      "sha256": "241e0a19b8ecb58a9fdde9cd085e1f58023f7f042ecb26acfdcbbe6110120ada",
       "kind": "skill",
       "description": "Minimal greeting skill"
     }
@@ -51,7 +51,7 @@
     {
       "algorithm": "sha256-pin",
       "keyId": "ci",
-      "digest": "b9ef632edeb2a614a4aa2c6e2ad7ecccd807e232f244ad0f45f61c8e30f77eaa"
+      "digest": "b46853e9c299808072cb8daba8ea8cd9faf83fc29f2465b92894ad3823c8770b"
     }
   ]
 }
