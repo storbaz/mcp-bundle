@@ -14,7 +14,7 @@ Borrador completo: https://github.com/storbaz/mcp-bundle/blob/main/docs/sep-inst
 
 ### Por qué aquí
 
-Publico en el repo central de MCP porque `modelcontextprotocol/ext-skills` no tiene Discussions habilitadas. Si el Skills Over MCP WG prefiere otro foro, muevo el hilo sin problema.
+Publico aquí porque este es el repo del Skills Over MCP WG y no tiene Discussions habilitadas. Si el WG prefiere otro foro, muevo el hilo sin problema.
 
 La extensión de Skills ya define `skill://` y `resources/directory/read`. El bundle es la unidad de distribución natural: una skill que necesita un servidor MCP y un subagente no puede instalarse hoy de forma verificable. Los registros existentes (mcp.so, Glama, PulseMCP) listan servidores, pero no resuelven la cadena publicación → firma → instalación → actualización segura.
 

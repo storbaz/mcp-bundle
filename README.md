@@ -5,7 +5,7 @@
 
 Artefacto instalable y verificable para agentes MCP: **skills + servidores + subagentes + configuración** en un solo paquete firmado.
 
-Repo: https://github.com/storbaz/mcp-bundle · Propuesta upstream: https://github.com/modelcontextprotocol/modelcontextprotocol/discussions
+Repo: https://github.com/storbaz/mcp-bundle · Propuesta upstream: https://github.com/modelcontextprotocol/ext-skills/issues/189
 
 ## Por qué existe
 
@@ -173,6 +173,6 @@ Al servir un bundle completo, el prefijo del URI es la ruta relativa (p. ej. `sk
 
 ### Cómo mover el SEP
 
-El borrador **no está enviado**. Hay un texto listo para copiar en `docs/sep-discussion.md`. Para enviarlo: abrir una *discussion* en `modelcontextprotocol/ext-skills` con el problema del artefacto instalable, pedir un sponsor dentro del Skills Over MCP WG (el propio SEP-2640 declara el packaging fuera de alcance) y coordinar el esquema del registro con el Registry WG. No hace falta esperar a tener el marketplace: el borrador apunta a la implementación de referencia de este repo.
+La propuesta **ya está enviada** como issue en `modelcontextprotocol/ext-skills`: https://github.com/modelcontextprotocol/ext-skills/issues/189 (el repo no tiene Discussions habilitadas). El cuerpo publicado está en `docs/sep-discussion-body.md`. Siguiente paso: conseguir un sponsor dentro del Skills Over MCP WG (el propio SEP-2640 declara el packaging fuera de alcance) y coordinar el esquema del registro con el Registry WG. No hace falta esperar a tener el marketplace: la propuesta apunta a la implementación de referencia de este repo.
 
 Licencia MIT.

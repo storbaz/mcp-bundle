@@ -1,8 +1,9 @@
-# Borrador de discussion para `modelcontextprotocol/ext-skills`
+# Propuesta enviada a `modelcontextprotocol/ext-skills`
 
-> **No publicado.** Copiar el cuerpo en una nueva Discussion en
-> https://github.com/modelcontextprotocol/ext-skills/discussions con la categoría
-> "Ideas" o "SEP proposal". Necesita un sponsor del Skills Over MCP WG.
+> **Publicada** como issue: https://github.com/modelcontextprotocol/ext-skills/issues/189.
+> El repo no tiene Discussions habilitadas, así que se publicó como issue con la
+> etiqueta `enhancement`. El cuerpo publicado está en `sep-discussion-body.md`.
+> Necesita un sponsor del Skills Over MCP WG para avanzar a SEP.
 
 ## Título
 
