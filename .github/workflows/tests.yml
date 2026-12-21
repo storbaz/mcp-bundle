@@ -23,3 +23,8 @@ jobs:
         run: |
           python -m mcp_bundle --help
           python -m mcp_bundle verify examples/demo --strict
+          SMOKE_DIR="$(mktemp -d)"
+          python -m mcp_bundle badge examples/demo --out "$SMOKE_DIR/badge.json" --svg "$SMOKE_DIR/badge.svg"
+          python -m mcp_bundle registry add examples/demo --registry "$SMOKE_DIR/registry.json" --source-url https://example.com/demo
+          python -m mcp_bundle registry check examples/demo --registry "$SMOKE_DIR/registry.json"
+          python -m mcp_bundle registry render --registry "$SMOKE_DIR/registry.json" --out "$SMOKE_DIR/index.html"

@@ -41,6 +41,11 @@ mcp-bundle install v2 instalado --policy policy.json --baseline v1
 mcp-bundle skill-verify skills/mi-skill          # valida formato Agent Skills
 mcp-bundle skill-entry skills/mi-skill --skill-path acme/mi-skill  # emite entrada SEP-2640
 mcp-bundle serve-skills skills                  # servidor MCP stdio de skills
+mcp-bundle badge mi-bundle --out badge.json --svg badge.svg --markdown --base-url https://ejemplo.dev
+mcp-bundle registry add mi-bundle --registry registry.json --source-url https://ejemplo.dev/demo --package mi-bundle.mcpb
+mcp-bundle registry check mi-bundle --registry registry.json --package mi-bundle.mcpb
+mcp-bundle registry list --registry registry.json
+mcp-bundle registry render --registry registry.json --out index.html
 ```
 
 Ejemplo que sí falla a propósito, para probar el detector:
@@ -96,6 +101,30 @@ El detector de poisoning escanea nombre, descripción **y todos los strings del 
 
 Lista vacía = permitir todo lo declarado. `--baseline v1` rechaza la instalación si hay cambios de capacidad respecto a v1; `--require-signature` rechaza bundles sin firmar.
 
+## Badge y registro mínimo
+
+`badge` convierte el resultado de `verify` en un documento JSON portable (`io.modelcontextprotocol.bundle/badge/0.1`). No guarda rutas locales: incluye `name`, `version`, la huella canónica del manifiesto (`fingerprint`), un `contentDigest` de los artefactos declarados, el resumen de capacidades, los códigos de check y el estado de la firma. `integrityPinned` solo significa integridad; `authenticated` exige HMAC/Ed25519 verificable. Con `--strict`, un warning impide emitir el badge.
+
+```json
+{
+  "format": "io.modelcontextprotocol.bundle/badge/0.1",
+  "name": "@demo/hello",
+  "version": "0.1.0",
+  "status": "verified",
+  "fingerprint": "b46853e9...",
+  "contentDigest": "...",
+  "checks": {"errors": 0, "warnings": 0, "codes": ["PIN_OK"]},
+  "signature": {"algorithms": ["sha256-pin"], "authenticated": false, "integrityPinned": true},
+  "capabilities": {"skills": ["hello"], "tools": ["echo.echo_message"], "outbound": [], "env": []}
+}
+```
+
+`--svg` genera una insignia autocontenida y `--markdown` imprime el snippet para un README. Si pasas `--base-url`, el badge incluye `badgeUrl` y `verifyUrl`.
+
+El registro es un `registry.json` estático: cada entrada guarda el badge, el manifiesto pinnado y, opcionalmente, el `sha256` del `.mcpb`. `registry check` vuelve a verificar el bundle, compara huellas y contenido y ejecuta el diff anti-rug-pull contra la versión registrada; devuelve `1` si hay drift. `registry render` genera un `index.html` autocontenido con las insignias en línea, sin depender de un servidor.
+
+Esto permite tener verificación como servicio aunque el SEP tarde: el badge y el índice son archivos que puedes publicar en GitHub Pages, un bucket o cualquier host estático.
+
 ## Interceptor desde Python
 
 ```python
@@ -146,7 +175,7 @@ python -m unittest discover -s tests -v
 1. [x] Manifiesto + `verify` + interceptor de tool poisoning.
 2. [x] Detector de rug-pull entre versiones + `install` con allowlist y pin por versión.
 3. [x] Borrador de SEP de packaging en `docs/sep-installable-bundle.md` (pendiente de patrocinio).
-4. [ ] Verificación como servicio: badges, auditoría, detección de rug-pull entre versiones.
+4. [x] Verificación como servicio: badges portables, registro mínimo estático, `registry check` con diff anti-rug-pull e índice HTML (`tests/test_registry.py`).
 5. [x] Referencia de Skills (Agent Skills + SEP-2640): parser de frontmatter, validación de nombre/metadata, recursos con `sha256`/`size`, entrada `skill://`, servidor MCP stdio stateless (`skills/list`, `skills/get`, `resources/read`) y tests (`tests/test_skills.py`, `tests/test_skill_server.py`).
 
 ### Skills (referencia SEP-2640)

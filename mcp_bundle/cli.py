@@ -28,6 +28,18 @@ from .manifest import (
     sha256_file,
     write_raw,
 )
+from .registry import (
+    DEFAULT_INDEX,
+    DEFAULT_REGISTRY,
+    RegistryError,
+    add_entry,
+    build_badge,
+    check_entry,
+    list_entries,
+    render_index,
+    render_markdown,
+    render_svg,
+)
 from .rugpull import compare_bundles
 from .skill_server import SkillServer
 from .skills import build_skill_entry, verify_skill_directory
@@ -246,6 +258,91 @@ def cmd_serve_skills(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_badge(args: argparse.Namespace) -> int:
+    try:
+        badge = build_badge(
+            Path(args.path), strict=args.strict, base_url=args.base_url
+        )
+    except (RegistryError, ManifestError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.out:
+        Path(args.out).write_text(
+            json.dumps(badge, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        print(f"wrote {args.out}")
+    else:
+        print(json.dumps(badge, indent=2, ensure_ascii=False))
+    if args.svg:
+        Path(args.svg).write_text(render_svg(badge), encoding="utf-8")
+        print(f"wrote {args.svg}")
+    if args.markdown:
+        print(render_markdown(badge))
+    return 0
+
+
+def cmd_registry_add(args: argparse.Namespace) -> int:
+    try:
+        entry = add_entry(
+            args.registry,
+            Path(args.path),
+            strict=args.strict,
+            base_url=args.base_url,
+            source_url=args.source_url,
+            package=args.package,
+            force=args.force,
+        )
+    except (RegistryError, ManifestError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(entry, indent=2, ensure_ascii=False))
+    else:
+        print(f"registered {entry['key']} fingerprint={entry['fingerprint'][:12]} -> {args.registry}")
+    return 0
+
+
+def cmd_registry_check(args: argparse.Namespace) -> int:
+    try:
+        result = check_entry(args.registry, Path(args.path), package=args.package)
+    except (RegistryError, ManifestError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(
+            f"ok={result['ok']} key={result['key']} "
+            f"fingerprint={result['fingerprintMatches']} "
+            f"content={result['contentMatches']} "
+            f"drift={len(result['drift']['findings'])}"
+        )
+    return 0 if result["ok"] else 1
+
+
+def cmd_registry_list(args: argparse.Namespace) -> int:
+    entries = list_entries(args.registry)
+    if args.json:
+        print(json.dumps(entries, indent=2, ensure_ascii=False))
+    else:
+        for entry in entries:
+            print(
+                f"{entry['key']}  {entry.get('fingerprint', '')[:12]}  "
+                f"sig={','.join(entry.get('badge', {}).get('signature', {}).get('algorithms', [])) or '-'}"
+            )
+    return 0
+
+
+def cmd_registry_render(args: argparse.Namespace) -> int:
+    try:
+        out = render_index(args.registry, args.out, base_url=args.base_url)
+    except (RegistryError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"wrote {out}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-bundle",
@@ -318,6 +415,47 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("path", help="root directory containing SKILL.md files")
     p_serve.add_argument("--page-size", type=int, default=50)
     p_serve.set_defaults(func=cmd_serve_skills)
+
+    p_badge = sub.add_parser("badge", help="build a verification badge for a bundle")
+    p_badge.add_argument("path")
+    p_badge.add_argument("--out", help="write badge JSON to this file")
+    p_badge.add_argument("--svg", help="write a self-contained SVG badge to this file")
+    p_badge.add_argument("--markdown", action="store_true", help="print a README snippet")
+    p_badge.add_argument("--strict", action="store_true", help="refuse bundles with warnings")
+    p_badge.add_argument("--base-url", default="", help="public base URL for badge/verify links")
+    p_badge.set_defaults(func=cmd_badge)
+
+    p_registry = sub.add_parser("registry", help="minimal registry of verified bundles")
+    registry_sub = p_registry.add_subparsers(dest="registry_command", required=True)
+
+    p_reg_add = registry_sub.add_parser("add", help="verify and register a bundle")
+    p_reg_add.add_argument("path")
+    p_reg_add.add_argument("--registry", default=DEFAULT_REGISTRY)
+    p_reg_add.add_argument("--source-url", default="")
+    p_reg_add.add_argument("--package", help="optional .mcpb to pin by sha256")
+    p_reg_add.add_argument("--strict", action="store_true")
+    p_reg_add.add_argument("--base-url", default="")
+    p_reg_add.add_argument("--force", action="store_true", help="replace an existing entry")
+    p_reg_add.add_argument("--json", action="store_true")
+    p_reg_add.set_defaults(func=cmd_registry_add)
+
+    p_reg_check = registry_sub.add_parser("check", help="compare a bundle with its registration")
+    p_reg_check.add_argument("path")
+    p_reg_check.add_argument("--registry", default=DEFAULT_REGISTRY)
+    p_reg_check.add_argument("--package")
+    p_reg_check.add_argument("--json", action="store_true")
+    p_reg_check.set_defaults(func=cmd_registry_check)
+
+    p_reg_list = registry_sub.add_parser("list", help="list registered bundles")
+    p_reg_list.add_argument("--registry", default=DEFAULT_REGISTRY)
+    p_reg_list.add_argument("--json", action="store_true")
+    p_reg_list.set_defaults(func=cmd_registry_list)
+
+    p_reg_render = registry_sub.add_parser("render", help="render a static HTML index")
+    p_reg_render.add_argument("--registry", default=DEFAULT_REGISTRY)
+    p_reg_render.add_argument("--out", default=DEFAULT_INDEX)
+    p_reg_render.add_argument("--base-url", default="")
+    p_reg_render.set_defaults(func=cmd_registry_render)
 
     return parser
 

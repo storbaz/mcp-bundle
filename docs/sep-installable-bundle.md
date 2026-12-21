@@ -215,8 +215,12 @@ index bundles without exposing install locks.
 ## Reference Implementation
 
 `mcp-bundle` (Python 3.10+, standard library only): `init`, `verify`,
-`inspect`, `sign`, `pack`, `redact`, `rugpull`, `install`. All checks emit
-stable finding codes; `verify`, `rugpull` and `install` are CI-friendly.
+`inspect`, `sign`, `pack`, `redact`, `rugpull`, `install`, `badge` and
+`registry` (`add`/`check`/`list`/`render`). All checks emit stable finding
+codes; `verify`, `rugpull`, `install` and `registry check` are CI-friendly.
+The optional `io.modelcontextprotocol.bundle/badge/0.1` document is a portable
+summary of the manifest digest, capability set and verification checks; it is
+not part of this SEP's normative container format.
 
 ## References
 
