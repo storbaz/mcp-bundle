@@ -1,0 +1,57 @@
+{
+  "format": "io.modelcontextprotocol.bundle/0.1",
+  "name": "@demo/hello",
+  "version": "0.1.0",
+  "description": "An MCP bundle created with mcp-bundle.",
+  "author": "",
+  "license": "MIT",
+  "allowOutbound": [],
+  "skills": [
+    {
+      "id": "hello",
+      "path": "skills/hello/SKILL.md",
+      "sha256": "fa2b9b495b6f59060b4a747971724c800cde3535cded69f56872375061ebc549",
+      "kind": "skill",
+      "description": "Minimal greeting skill"
+    }
+  ],
+  "servers": [
+    {
+      "id": "echo",
+      "transport": "stdio",
+      "command": "python",
+      "args": [
+        "-m",
+        "echo_server"
+      ],
+      "env": [],
+      "tools": [
+        {
+          "name": "echo_message",
+          "description": "Echo the given text back to the user. No network access.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string",
+                "description": "Text to echo"
+              }
+            },
+            "required": [
+              "message"
+            ]
+          },
+          "readOnlyHint": true
+        }
+      ]
+    }
+  ],
+  "subagents": [],
+  "signatures": [
+    {
+      "algorithm": "sha256-pin",
+      "keyId": "ci",
+      "digest": "b9ef632edeb2a614a4aa2c6e2ad7ecccd807e232f244ad0f45f61c8e30f77eaa"
+    }
+  ]
+}
