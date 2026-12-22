@@ -27,6 +27,7 @@ from .manifest import (
     sha256_file,
 )
 from .skills import verify_declared_skills
+from .trust import TrustStore, TrustError
 
 TEXT_SUFFIXES = {".md", ".json", ".txt", ".yaml", ".yml", ".py", ".js", ".ts", ".toml"}
 MAX_TEXT_BYTES = 2 * 1024 * 1024
@@ -221,7 +222,15 @@ def _tool_context(origin: str, name: str, description: str, schema: dict[str, An
     )
 
 
-def _check_signatures(raw: dict[str, Any], report: Report) -> None:
+def _check_signatures(
+    raw: dict[str, Any],
+    report: Report,
+    *,
+    trust_store: "TrustStore | None" = None,
+    trust_tofu: bool = False,
+    require_trust: bool = False,
+    publisher: str = "",
+) -> None:
     signatures = raw.get("signatures") or []
     if not signatures:
         report.add(
@@ -282,21 +291,63 @@ def _check_signatures(raw: dict[str, Any], report: Report) -> None:
                     )
                 )
                 continue
+            key_id = str(signature.get("keyId", ""))
+            public_key_hex = str(signature.get("publicKey", "")).lower().strip()
             try:
-                public_key = Ed25519PublicKey.from_public_bytes(
-                    bytes.fromhex(str(signature.get("publicKey", "")))
-                )
-                public_key.verify(bytes.fromhex(str(signature.get("signature", ""))), digest)
-                report.add(Finding("info", "ED25519_OK", "Ed25519 signature valid", label))
+                public_key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex))
+                public_key.verify(bytes.fromhex(str(signature.get("signature", ""))), digest.encode())
             except (ValueError, InvalidSignature):
                 report.add(Finding("error", "ED25519_INVALID", "Ed25519 signature invalid", label))
+                continue
+
+            if require_trust and trust_store is None:
+                report.add(
+                    Finding(
+                        "error",
+                        "TRUST_STORE_MISSING",
+                        "a trust store is required to verify publisher identity",
+                        label,
+                    )
+                )
+                continue
+            if trust_store is not None:
+                if not key_id:
+                    report.add(Finding("error", "TRUST_KEY_ID_MISSING", "ed25519 signature missing keyId", label))
+                    continue
+                try:
+                    ok, message = trust_store.check_ed25519(
+                        key_id=key_id,
+                        public_key=public_key_hex,
+                        tofu=trust_tofu,
+                        publisher=publisher,
+                    )
+                except TrustError as exc:
+                    report.add(Finding("error", "TRUST_KEY_NOT_TRUSTED", str(exc), label))
+                    continue
+                if not ok:
+                    report.add(Finding("error", "TRUST_KEY_NOT_TRUSTED", message, label))
+                    continue
+                report.add(Finding("info", "TRUST_KEY_PINNED", message, label))
+            elif require_trust:
+                # unreachable due to earlier check, kept for clarity
+                report.add(Finding("error", "TRUST_STORE_MISSING", "a trust store is required", label))
+                continue
+
+            report.add(Finding("info", "ED25519_OK", "Ed25519 signature valid", label))
         else:
             report.add(
                 Finding("error", "SIGNATURE_UNKNOWN", f"unknown algorithm {algorithm!r}", label)
             )
 
 
-def verify_bundle(root: Path) -> Report:
+def verify_bundle(
+    root: Path,
+    *,
+    trust_store: TrustStore | Path | str | None = None,
+    trust_tofu: bool = False,
+    require_trust: bool = False,
+    publisher: str = "",
+) -> Report:
     """Verify a bundle directory. Never raises for bundle content problems."""
     report: list[Finding] = []
     result = Report(report)
@@ -309,11 +360,32 @@ def verify_bundle(root: Path) -> Report:
     except ManifestError as exc:
         result.add(Finding("error", "MANIFEST_INVALID", str(exc), MANIFEST_FILE))
         return result
+    store: TrustStore | None = None
+    if trust_store is not None:
+        try:
+            store = trust_store if isinstance(trust_store, TrustStore) else TrustStore.load(Path(trust_store))
+        except TrustError as exc:
+            result.add(Finding("error", "TRUST_STORE_INVALID", str(exc), str(trust_store)))
+            return result
     manifest = _check_manifest(raw, result)
     if manifest is None:
         return result
     _check_artifacts(root, manifest, result)
     _check_skills(root, manifest, result)
     _check_servers(manifest, result)
-    _check_signatures(raw, result)
+    _check_signatures(raw, result, trust_store=store, trust_tofu=trust_tofu, require_trust=require_trust, publisher=publisher)
+    if require_trust and not any(f.code == "TRUST_KEY_PINNED" for f in result.findings):
+        result.add(
+            Finding(
+                "error",
+                "TRUST_REQUIRED",
+                "no trusted Ed25519 publisher key was verified for this bundle",
+                MANIFEST_FILE,
+            )
+        )
+    if store is not None and trust_tofu:
+        try:
+            store.save()
+        except TrustError as exc:
+            result.add(Finding("error", "TRUST_STORE_SAVE_FAILED", str(exc), str(store.path)))
     return result

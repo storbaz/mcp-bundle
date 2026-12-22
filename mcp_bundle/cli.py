@@ -44,6 +44,7 @@ from .rugpull import compare_bundles
 from .skill_server import SkillServer
 from .skills import build_skill_entry, verify_skill_directory
 from .verify import verify_bundle
+from .trust import TrustStore, TrustError
 
 SKILL_TEMPLATE = """---
 name: hello
@@ -135,7 +136,13 @@ def _print_report(report: Report, *, as_json: bool) -> None:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    report = verify_bundle(Path(args.path))
+    report = verify_bundle(
+        Path(args.path),
+        trust_store=args.trust_store,
+        trust_tofu=args.trust_tofu,
+        require_trust=args.require_trust,
+        publisher=args.publisher or "",
+    )
     _print_report(report, as_json=args.json)
     if report.errors or (args.strict and report.warnings):
         return 1
@@ -221,9 +228,13 @@ def cmd_install(args: argparse.Namespace) -> int:
             require_signature=args.require_signature,
             allow_unsigned=args.allow_unsigned,
             allow_narrowing=args.allow_narrowing,
+            trust_store=args.trust_store,
+            trust_tofu=args.trust_tofu,
+            require_trust=args.require_trust,
+            publisher=args.publisher or "",
             force=args.force,
         )
-    except (InstallError, OSError, ValueError) as exc:
+    except (InstallError, OSError, ValueError, TrustError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if args.json:
@@ -257,6 +268,60 @@ def cmd_skill_verify(args: argparse.Namespace) -> int:
 
 def cmd_serve_skills(args: argparse.Namespace) -> int:
     SkillServer(Path(args.path), page_size=args.page_size).serve()
+    return 0
+
+
+def cmd_trust_init(args: argparse.Namespace) -> int:
+    store = TrustStore.load(Path(args.store))
+    store.save()
+    print(f"trust store: {args.store} ({len(store.keys)} keys)")
+    return 0
+
+
+def cmd_trust_pin(args: argparse.Namespace) -> int:
+    try:
+        store = TrustStore.load(Path(args.store))
+        key = store.pin(
+            key_id=args.key_id,
+            public_key=args.public_key,
+            publisher=args.publisher or "",
+            note=args.note or "",
+            tofu=True,
+        )
+        store.save()
+    except TrustError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(key.to_dict(), indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_trust_revoke(args: argparse.Namespace) -> int:
+    try:
+        store = TrustStore.load(Path(args.store))
+        key = store.revoke(args.key_id, note=args.note or "")
+        store.save()
+    except TrustError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(key.to_dict(), indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_trust_list(args: argparse.Namespace) -> int:
+    try:
+        store = TrustStore.load(Path(args.store))
+    except TrustError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"format": store.format, "keys": [store.keys[k].to_dict() for k in sorted(store.keys)]}, indent=2, ensure_ascii=False))
+        return 0
+    if not store.keys:
+        print("no trusted keys")
+        return 0
+    for key in store.keys.values():
+        print(f"{key.status}\t{key.key_id}\t{key.publisher}\t{key.public_key[:16]}...")
     return 0
 
 
@@ -363,6 +428,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("path")
     p_verify.add_argument("--json", action="store_true")
     p_verify.add_argument("--strict", action="store_true", help="fail on warnings too")
+    p_verify.add_argument("--trust-store", help="path to trusted publisher keys JSON")
+    p_verify.add_argument("--trust-tofu", action="store_true", help="pin unknown Ed25519 keyId on first verified use")
+    p_verify.add_argument("--require-trust", action="store_true", help="require a pinned trusted Ed25519 publisher key")
+    p_verify.add_argument("--publisher", help="publisher name recorded on TOFU pin")
     p_verify.set_defaults(func=cmd_verify)
 
     p_inspect = sub.add_parser("inspect", help="print the manifest")
@@ -399,6 +468,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument("--require-signature", action="store_true", help="(compat) unsigned bundles are already rejected by default")
     p_install.add_argument("--allow-unsigned", action="store_true", help="explicitly allow an unsigned bundle (local/trusted source only)")
     p_install.add_argument("--allow-narrowing", action="store_true", help="allow policy to drop declared tools/env/outbound instead of failing")
+    p_install.add_argument("--trust-store", help="path to trusted publisher keys JSON")
+    p_install.add_argument("--trust-tofu", action="store_true", help="pin unknown Ed25519 keyId on first verified use")
+    p_install.add_argument("--require-trust", action="store_true", help="require a pinned trusted Ed25519 publisher key")
+    p_install.add_argument("--publisher", help="publisher name recorded on TOFU pin")
     p_install.add_argument("--force", action="store_true")
     p_install.add_argument("--json", action="store_true")
     p_install.set_defaults(func=cmd_install)
@@ -460,6 +533,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg_render.add_argument("--out", default=DEFAULT_INDEX)
     p_reg_render.add_argument("--base-url", default="")
     p_reg_render.set_defaults(func=cmd_registry_render)
+
+    p_trust = sub.add_parser("trust", help="manage trusted publisher keys (TOFU/pinning)")
+    trust_sub = p_trust.add_subparsers(dest="trust_command", required=True)
+
+    p_trust_init = trust_sub.add_parser("init", help="create an empty trust store")
+    p_trust_init.add_argument("--store", required=True, help="trust store JSON path")
+    p_trust_init.set_defaults(func=cmd_trust_init)
+
+    p_trust_pin = trust_sub.add_parser("pin", help="pin a publisher Ed25519 key (explicit TOFU)")
+    p_trust_pin.add_argument("--store", required=True)
+    p_trust_pin.add_argument("--key-id", required=True)
+    p_trust_pin.add_argument("--public-key", required=True, help="Ed25519 public key hex")
+    p_trust_pin.add_argument("--publisher", default="")
+    p_trust_pin.add_argument("--note", default="")
+    p_trust_pin.set_defaults(func=cmd_trust_pin)
+
+    p_trust_revoke = trust_sub.add_parser("revoke", help="revoke a pinned key (fail closed)")
+    p_trust_revoke.add_argument("--store", required=True)
+    p_trust_revoke.add_argument("--key-id", required=True)
+    p_trust_revoke.add_argument("--note", default="")
+    p_trust_revoke.set_defaults(func=cmd_trust_revoke)
+
+    p_trust_list = trust_sub.add_parser("list", help="list pinned keys")
+    p_trust_list.add_argument("--store", required=True)
+    p_trust_list.add_argument("--json", action="store_true")
+    p_trust_list.set_defaults(func=cmd_trust_list)
 
     return parser
 

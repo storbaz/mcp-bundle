@@ -1,0 +1,194 @@
+"""Local trust store for publisher signing keys (TOFU + revocation).
+
+This is deliberately small: a JSON file that pins Ed25519 public keys by keyId.
+It does not solve global key distribution; it makes the trust decision explicit
+and auditable. Registries may distribute signed trust metadata out of band.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+TRUST_FORMAT = "io.modelcontextprotocol.bundle/trust-store/0.1"
+
+
+class TrustError(Exception):
+    """Trust policy violation or invalid trust store."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@dataclass(slots=True)
+class TrustedKey:
+    key_id: str
+    algorithm: str
+    public_key: str
+    publisher: str = ""
+    status: str = "active"  # active | revoked
+    pinned_at: str = ""
+    rotated_from: str | None = None
+    revoked_at: str | None = None
+    note: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TrustedKey":
+        return cls(
+            key_id=str(data.get("keyId", "")),
+            algorithm=str(data.get("algorithm", "ed25519")),
+            public_key=str(data.get("publicKey", "")).lower(),
+            publisher=str(data.get("publisher", "")),
+            status=str(data.get("status", "active")),
+            pinned_at=str(data.get("pinnedAt", "")),
+            rotated_from=data.get("rotatedFrom"),
+            revoked_at=data.get("revokedAt"),
+            note=str(data.get("note", "")),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "keyId": self.key_id,
+            "algorithm": self.algorithm,
+            "publicKey": self.public_key,
+            "publisher": self.publisher,
+            "status": self.status,
+            "pinnedAt": self.pinned_at,
+        }
+        if self.rotated_from:
+            out["rotatedFrom"] = self.rotated_from
+        if self.revoked_at:
+            out["revokedAt"] = self.revoked_at
+        if self.note:
+            out["note"] = self.note
+        return out
+
+
+class TrustStore:
+    def __init__(self, path: Path, data: dict[str, Any] | None = None):
+        self.path = Path(path)
+        self.format = TRUST_FORMAT
+        self.keys: dict[str, TrustedKey] = {}
+        if data:
+            if data.get("format") != TRUST_FORMAT:
+                raise TrustError(f"unsupported trust store format: {data.get('format')!r}")
+            for item in data.get("keys", []):
+                if not isinstance(item, dict):
+                    raise TrustError("trust store key entry must be an object")
+                key = TrustedKey.from_dict(item)
+                if not key.key_id:
+                    raise TrustError("trust store key entry missing keyId")
+                self.keys[key.key_id] = key
+
+    @classmethod
+    def load(cls, path: Path) -> "TrustStore":
+        path = Path(path)
+        if not path.exists():
+            return cls(path, {"format": TRUST_FORMAT, "keys": []})
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise TrustError(f"cannot read trust store {path}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise TrustError("trust store root must be an object")
+        return cls(path, data)
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "format": self.format,
+            "keys": [self.keys[k].to_dict() for k in sorted(self.keys)],
+        }
+        self.path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def get(self, key_id: str) -> TrustedKey | None:
+        return self.keys.get(key_id)
+
+    def pin(self, *, key_id: str, public_key: str, publisher: str = "", algorithm: str = "ed25519", note: str = "", tofu: bool = False) -> TrustedKey:
+        if algorithm != "ed25519":
+            raise TrustError(f"unsupported trust algorithm: {algorithm!r}")
+        public_key = public_key.lower().strip()
+        if not key_id:
+            raise TrustError("keyId is required")
+        if not public_key:
+            raise TrustError("publicKey is required")
+        existing = self.keys.get(key_id)
+        if existing:
+            if existing.public_key != public_key:
+                raise TrustError(
+                    f"keyId {key_id!r} is already pinned to a different public key; refusing to replace"
+                )
+            if existing.status == "revoked":
+                raise TrustError(f"keyId {key_id!r} is revoked; refusing to pin")
+            return existing
+        if not tofu:
+            raise TrustError(
+                f"keyId {key_id!r} is not pinned; pass --trust-tofu to pin this key on first use"
+            )
+        key = TrustedKey(
+            key_id=key_id,
+            algorithm=algorithm,
+            public_key=public_key,
+            publisher=publisher,
+            status="active",
+            pinned_at=_now(),
+            note=note,
+        )
+        self.keys[key_id] = key
+        return key
+
+    def revoke(self, key_id: str, *, note: str = "") -> TrustedKey:
+        key = self.keys.get(key_id)
+        if key is None:
+            raise TrustError(f"keyId {key_id!r} is not in trust store")
+        key.status = "revoked"
+        key.revoked_at = _now()
+        if note:
+            key.note = note
+        return key
+
+    def rotate(self, *, old_key_id: str, new_key_id: str, new_public_key: str, publisher: str = "", note: str = "") -> TrustedKey:
+        old = self.keys.get(old_key_id)
+        if old is None:
+            raise TrustError(f"old keyId {old_key_id!r} is not pinned")
+        if old.status != "active":
+            raise TrustError(f"old keyId {old_key_id!r} is not active")
+        existing = self.keys.get(new_key_id)
+        if existing:
+            raise TrustError(f"new keyId {new_key_id!r} already exists in trust store")
+        new_key = TrustedKey(
+            key_id=new_key_id,
+            algorithm="ed25519",
+            public_key=new_public_key.lower().strip(),
+            publisher=publisher or old.publisher,
+            status="active",
+            pinned_at=_now(),
+            rotated_from=old_key_id,
+            note=note,
+        )
+        self.keys[new_key_id] = new_key
+        old.status = "revoked"
+        old.revoked_at = _now()
+        old.note = old.note or f"rotated to {new_key_id}"
+        return new_key
+
+    def check_ed25519(self, *, key_id: str, public_key: str, tofu: bool = False, publisher: str = "") -> tuple[bool, str]:
+        """Return (ok, message). Pins on TOFU if allowed."""
+        public_key = public_key.lower().strip()
+        existing = self.keys.get(key_id)
+        if existing is None:
+            if not tofu:
+                return False, f"keyId {key_id!r} is not pinned (use --trust-tofu to pin on first use)"
+            self.pin(key_id=key_id, public_key=public_key, publisher=publisher, tofu=True)
+            return True, f"pinned keyId {key_id!r} on first use (TOFU)"
+        if existing.algorithm != "ed25519":
+            return False, f"keyId {key_id!r} has unsupported algorithm {existing.algorithm!r}"
+        if existing.status == "revoked":
+            return False, f"keyId {key_id!r} is revoked"
+        if existing.public_key != public_key:
+            return False, f"public key for keyId {key_id!r} does not match pinned key"
+        return True, f"keyId {key_id!r} matches pinned trust store entry"

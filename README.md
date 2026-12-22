@@ -101,6 +101,21 @@ El detector de poisoning escanea nombre, descripción **y todos los strings del 
 
 Lista vacía = permitir todo lo declarado. Fail-closed por defecto: un bundle sin firmar se rechaza salvo `--allow-unsigned` (solo para fuentes locales de confianza explícita), y cualquier tool/env/outbound declarado fuera de la policy hace fallar la instalación salvo `--allow-narrowing`. `--baseline v1` rechaza además cambios de capacidad respecto a v1; `--require-signature` se mantiene por compatibilidad.
 
+### Trust store (TOFU / revocación)
+
+`sha256-pin` solo da integridad. Para autenticidad de publisher usa Ed25519 + un trust store local:
+
+```bash
+mcp-bundle trust init --store trust.json
+mcp-bundle trust pin --store trust.json --key-id publisher-2026 --public-key <HEX> --publisher acme
+mcp-bundle verify ./my-bundle --trust-store trust.json --require-trust
+mcp-bundle install ./my-bundle ./installed --trust-store trust.json --require-trust
+# primera vez (TOFU explícito): añade --trust-tofu
+mcp-bundle trust revoke --store trust.json --key-id publisher-2026 --note compromised
+```
+
+Si la `keyId` no está pineada, la clave no coincide, o está revocada, la verificación falla (fail closed).
+
 ## Badge y registro mínimo
 
 `badge` convierte el resultado de `verify` en un documento JSON portable (`io.modelcontextprotocol.bundle/badge/0.1`). No guarda rutas locales: incluye `name`, `version`, la huella canónica del manifiesto (`fingerprint`), un `contentDigest` de los artefactos declarados, el resumen de capacidades, los códigos de check y el estado de la firma. `integrityPinned` solo significa integridad; `authenticated` exige HMAC/Ed25519 verificable. Con `--strict`, un warning impide emitir el badge.

@@ -81,6 +81,10 @@ def install_bundle(
     require_signature: bool = False,
     allow_unsigned: bool = False,
     allow_narrowing: bool = False,
+    trust_store: Path | str | None = None,
+    trust_tofu: bool = False,
+    require_trust: bool = False,
+    publisher: str = "",
     force: bool = False,
 ) -> dict[str, Any]:
     """Verify, diff, filter and copy a bundle. Returns the install lock."""
@@ -88,7 +92,13 @@ def install_bundle(
     if destination.exists() and not force:
         raise InstallError(f"destination already exists: {destination} (use --force)")
 
-    report = verify_bundle(source)
+    report = verify_bundle(
+        source,
+        trust_store=trust_store,
+        trust_tofu=trust_tofu,
+        require_trust=require_trust,
+        publisher=publisher,
+    )
     if not report.ok:
         codes = ", ".join(sorted({f.code for f in report.errors}))
         raise InstallError(f"verification failed: {codes}")
@@ -202,6 +212,12 @@ def install_bundle(
         "outbound": outbound,
         "servers": effective_servers,
         "denied": denied,
+        "trust": {
+            "store": str(trust_store) if trust_store else None,
+            "tofu": trust_tofu,
+            "required": require_trust,
+            "publisher": publisher or None,
+        },
     }
     (destination / LOCK_FILE).write_text(
         json.dumps(lock, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
