@@ -219,6 +219,8 @@ def cmd_install(args: argparse.Namespace) -> int:
             capabilities=policy,
             baseline=Path(args.baseline) if args.baseline else None,
             require_signature=args.require_signature,
+            allow_unsigned=args.allow_unsigned,
+            allow_narrowing=args.allow_narrowing,
             force=args.force,
         )
     except (InstallError, OSError, ValueError) as exc:
@@ -394,7 +396,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument("dest")
     p_install.add_argument("--policy", help="JSON policy file")
     p_install.add_argument("--baseline", help="previous version to diff against")
-    p_install.add_argument("--require-signature", action="store_true")
+    p_install.add_argument("--require-signature", action="store_true", help="(compat) unsigned bundles are already rejected by default")
+    p_install.add_argument("--allow-unsigned", action="store_true", help="explicitly allow an unsigned bundle (local/trusted source only)")
+    p_install.add_argument("--allow-narrowing", action="store_true", help="allow policy to drop declared tools/env/outbound instead of failing")
     p_install.add_argument("--force", action="store_true")
     p_install.add_argument("--json", action="store_true")
     p_install.set_defaults(func=cmd_install)

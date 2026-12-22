@@ -187,6 +187,37 @@ categories are.
 Validation and mutation of *runtime* tool calls is explicitly delegated to the
 Interceptors WG (SEP-1763); this SEP covers install-time checks only.
 
+### Trust anchors and fail-closed policy
+
+The signature field proves control of a key, not trust in that key. A conforming
+installer MUST fail closed:
+
+- unsigned bundle => refuse install unless the operator explicitly selects a
+  local/unsigned trust policy;
+- unknown algorithm, missing verification key, invalid signature, or digest
+  mismatch => refuse install;
+- declared capabilities wider than the active policy/install lock (tools, env,
+  outbound) => refuse install unless the operator explicitly accepts a narrowed
+  install.
+
+Trust anchor model (to be detailed with Registry WG / security reviewers):
+
+1. **Publisher identity** — an Ed25519 (or equivalent) publisher key identified
+   by `keyId`; the bundle carries signatures, not trust.
+2. **First install (TOFU/pin)** — on first trust, client pins `publisher`,
+   `keyId` and public-key fingerprint in a local trust store, or accepts a key
+   published by a trusted registry entry. First-seen keys require explicit user
+   confirmation.
+3. **Rotation** — publish a signed rotation statement: new key signed by old key
+   (or by a registry/root key) with an overlap window.
+4. **Revocation / compromise** — revoked `keyId` fails closed. Clients check
+   registry revocation status when online and retain last-known pin state
+   offline; signatures made after a compromise/revocation timestamp are
+   untrusted.
+5. **Registry role** — registries may distribute keys and verification status,
+   but verification for already-pinned keys must not require registry
+   availability.
+
 ## Rationale
 
 A small container kept out of the skill and registry specs can evolve

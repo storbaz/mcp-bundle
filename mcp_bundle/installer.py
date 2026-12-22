@@ -79,6 +79,8 @@ def install_bundle(
     capabilities: Capabilities | None = None,
     baseline: Path | None = None,
     require_signature: bool = False,
+    allow_unsigned: bool = False,
+    allow_narrowing: bool = False,
     force: bool = False,
 ) -> dict[str, Any]:
     """Verify, diff, filter and copy a bundle. Returns the install lock."""
@@ -97,6 +99,10 @@ def install_bundle(
     except ManifestError as exc:
         raise InstallError(f"invalid manifest: {exc}") from exc
 
+    if not raw.get("signatures") and not allow_unsigned:
+        raise InstallError(
+            "bundle is unsigned; refuse to install (pass --allow-unsigned for an explicit local trust decision)"
+        )
     if require_signature and not raw.get("signatures"):
         raise InstallError("bundle is unsigned and --require-signature was set")
 
@@ -163,6 +169,19 @@ def install_bundle(
     ]
     denied_outbound = [host for host in manifest.allow_outbound if host not in outbound]
 
+    denied = {
+        "tools": denied_tools,
+        "env": denied_env,
+        "outbound": denied_outbound,
+    }
+    narrowed = [k for k, v in denied.items() if v]
+    if narrowed and not allow_narrowing:
+        details = ", ".join(f"{k}={denied[k]}" for k in narrowed)
+        raise InstallError(
+            "bundle declares capabilities outside the install policy "
+            f"({details}); pass --allow-narrowing to install a reduced bundle"
+        )
+
     # Copy only declared files. Undeclared files in the source are not installed.
     destination.mkdir(parents=True, exist_ok=True)
     for relative in [MANIFEST_FILE, *(a.path for a in manifest.artifacts)]:
@@ -182,11 +201,7 @@ def install_bundle(
         "policy": policy.as_dict(),
         "outbound": outbound,
         "servers": effective_servers,
-        "denied": {
-            "tools": denied_tools,
-            "env": denied_env,
-            "outbound": denied_outbound,
-        },
+        "denied": denied,
     }
     (destination / LOCK_FILE).write_text(
         json.dumps(lock, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

@@ -99,7 +99,7 @@ El detector de poisoning escanea nombre, descripción **y todos los strings del 
 }
 ```
 
-Lista vacía = permitir todo lo declarado. `--baseline v1` rechaza la instalación si hay cambios de capacidad respecto a v1; `--require-signature` rechaza bundles sin firmar.
+Lista vacía = permitir todo lo declarado. Fail-closed por defecto: un bundle sin firmar se rechaza salvo `--allow-unsigned` (solo para fuentes locales de confianza explícita), y cualquier tool/env/outbound declarado fuera de la policy hace fallar la instalación salvo `--allow-narrowing`. `--baseline v1` rechaza además cambios de capacidad respecto a v1; `--require-signature` se mantiene por compatibilidad.
 
 ## Badge y registro mínimo
 

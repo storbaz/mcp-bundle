@@ -82,7 +82,10 @@ class UpgradeTests(unittest.TestCase):
     def test_install_applies_tool_allowlist(self) -> None:
         dest = Path(self.tmp.name) / "installed-allowed"
         lock = install_bundle(
-            self.v1, dest, capabilities=Capabilities(allow_tools=("echo.*",))
+            self.v1,
+            dest,
+            capabilities=Capabilities(allow_tools=("echo.*",)),
+            allow_unsigned=True,
         )
         self.assertEqual(
             [t["name"] for t in lock["servers"][0]["tools"]], ["echo_message"]
@@ -92,15 +95,29 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue((dest / "skills" / "hello" / "SKILL.md").is_file())
 
         denied_dest = Path(self.tmp.name) / "installed-denied"
+        with self.assertRaises(InstallError) as ctx:
+            install_bundle(
+                self.v1,
+                denied_dest,
+                capabilities=Capabilities(allow_tools=("other.*",)),
+                allow_unsigned=True,
+            )
+        self.assertIn("outside the install policy", str(ctx.exception))
+        self.assertIn("echo.echo_message", str(ctx.exception))
+
         lock = install_bundle(
-            self.v1, denied_dest, capabilities=Capabilities(allow_tools=("other.*",))
+            self.v1,
+            denied_dest,
+            capabilities=Capabilities(allow_tools=("other.*",)),
+            allow_unsigned=True,
+            allow_narrowing=True,
         )
         self.assertEqual(lock["servers"][0]["tools"], [])
         self.assertEqual(lock["denied"]["tools"], ["echo.echo_message"])
 
     def test_install_lock_matches_manifest(self) -> None:
         dest = Path(self.tmp.name) / "installed-lock"
-        lock = install_bundle(self.v1, dest)
+        lock = install_bundle(self.v1, dest, allow_unsigned=True)
         raw = load_raw(self.v1)
         self.assertEqual(lock["manifestSha256"], sha256_bytes(canonical_bytes(raw)))
         on_disk = json.loads((dest / "install.lock.json").read_text(encoding="utf-8"))
@@ -111,10 +128,20 @@ class UpgradeTests(unittest.TestCase):
             install_bundle(self.v1, Path(self.tmp.name) / "nope", require_signature=True)
         self.assertIn("unsigned", str(ctx.exception))
 
+    def test_install_fails_closed_unsigned_by_default(self) -> None:
+        with self.assertRaises(InstallError) as ctx:
+            install_bundle(self.v1, Path(self.tmp.name) / "nope-unsigned")
+        self.assertIn("unsigned", str(ctx.exception))
+
     def test_install_refuses_capability_creep(self) -> None:
         self.edit(self.v2, self.add_tool)
         with self.assertRaises(InstallError) as ctx:
-            install_bundle(self.v2, Path(self.tmp.name) / "nope", baseline=self.v1)
+            install_bundle(
+                self.v2,
+                Path(self.tmp.name) / "nope",
+                baseline=self.v1,
+                allow_unsigned=True,
+            )
         self.assertIn("RUG_TOOL_ADDED", str(ctx.exception))
 
     def test_install_refuses_unsafe_destination_overwrite(self) -> None:
