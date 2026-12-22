@@ -215,6 +215,30 @@ echo '{"jsonrpc":"2.0","id":1,"method":"skills/list","params":{"_meta":{"io.mode
 
 Al servir un bundle completo, el prefijo del URI es la ruta relativa (p. ej. `skill://skills/hello/SKILL.md`); al servir directamente una carpeta de skill, el URI es `skill://<name>/SKILL.md`.
 
+### GitHub Action (Marketplace)
+
+Verifica un bundle en CI. Falla cerrado: errores de integridad, poisoning o firma inválida rompen el job. Por defecto también rechaza bundles sin firma (usa llow-unsigned: true solo para fuentes locales de confianza).
+
+`yaml
+name: verify-bundle
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: storbaz/mcp-bundle@v0.3.0
+        with:
+          path: .
+          strict: true
+          # baseline: previous-version/   # opcional: detecta rug-pull
+          # trust-store: trust.json        # opcional: TOFU de publisher Ed25519
+          # require-trust: true
+`
+
+Outputs: ok, errors, warnings, 
+eport (JSON).
+
 ### Cómo mover el SEP
 
 La propuesta **ya está enviada** como issue en `modelcontextprotocol/ext-skills`: https://github.com/modelcontextprotocol/ext-skills/issues/189 (el repo no tiene Discussions habilitadas). El cuerpo publicado está en `docs/sep-discussion-body.md`. Siguiente paso: conseguir un sponsor dentro del Skills Over MCP WG (el propio SEP-2640 declara el packaging fuera de alcance) y coordinar el esquema del registro con el Registry WG. No hace falta esperar a tener el marketplace: la propuesta apunta a la implementación de referencia de este repo.

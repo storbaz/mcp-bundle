@@ -1,0 +1,134 @@
+name: "mcp-bundle verify"
+description: "Verify an MCP bundle for integrity, signatures, tool poisoning, and capability drift. Fail closed."
+author: "storbaz"
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Path to the bundle directory"
+    required: false
+    default: "."
+  strict:
+    description: "Fail on warnings too"
+    required: false
+    default: "false"
+  json:
+    description: "Print JSON report"
+    required: false
+    default: "true"
+  baseline:
+    description: "Optional previous bundle version to diff against (rugpull check)"
+    required: false
+    default: ""
+  allow-unsigned:
+    description: "Allow unsigned bundles (not recommended)"
+    required: false
+    default: "false"
+  trust-store:
+    description: "Path to trusted publisher keys JSON"
+    required: false
+    default: ""
+  require-trust:
+    description: "Require a pinned trusted Ed25519 publisher key"
+    required: false
+    default: "false"
+  python-version:
+    description: "Python version to use"
+    required: false
+    default: "3.12"
+
+outputs:
+  ok:
+    description: "true when verification passed"
+    value: ${{ steps.verify.outputs.ok }}
+  errors:
+    description: "Number of errors"
+    value: ${{ steps.verify.outputs.errors }}
+  warnings:
+    description: "Number of warnings"
+    value: ${{ steps.verify.outputs.warnings }}
+  report:
+    description: "JSON report"
+    value: ${{ steps.verify.outputs.report }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install mcp-bundle
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install "${{ github.action_path }}"
+
+    - name: Verify bundle
+      id: verify
+      shell: bash
+      env:
+        BUNDLE_PATH: ${{ inputs.path }}
+        BUNDLE_STRICT: ${{ inputs.strict }}
+        BUNDLE_JSON: ${{ inputs.json }}
+        BUNDLE_BASELINE: ${{ inputs.baseline }}
+        BUNDLE_ALLOW_UNSIGNED: ${{ inputs.allow-unsigned }}
+        BUNDLE_TRUST_STORE: ${{ inputs.trust-store }}
+        BUNDLE_REQUIRE_TRUST: ${{ inputs.require-trust }}
+      run: |
+        set +e
+        ARGS=()
+        if [ "$BUNDLE_JSON" = "true" ]; then ARGS+=(--json); fi
+        if [ "$BUNDLE_STRICT" = "true" ]; then ARGS+=(--strict); fi
+        if [ -n "$BUNDLE_TRUST_STORE" ]; then ARGS+=(--trust-store "$BUNDLE_TRUST_STORE"); fi
+        if [ "$BUNDLE_REQUIRE_TRUST" = "true" ]; then ARGS+=(--require-trust); fi
+
+        REPORT=$(python -m mcp_bundle verify "$BUNDLE_PATH" "${ARGS[@]}" 2>&1)
+        STATUS=$?
+        echo "$REPORT"
+
+        REPORT_TEXT="$REPORT" python - <<'PY' > /tmp/mcp_bundle_out.txt
+        import json, os
+        report = os.environ.get("REPORT_TEXT", "")
+        try:
+            d = json.loads(report)
+            ok = str(d.get("ok", False)).lower()
+            errors = int(d.get("errors", 0))
+            warnings = int(d.get("warnings", 0))
+            unsigned = any(f.get("code") == "UNSIGNED" for f in d.get("findings", []))
+        except Exception:
+            ok, errors, warnings, unsigned = "false", 1, 0, False
+        print(f"ok={ok}")
+        print(f"errors={errors}")
+        print(f"warnings={warnings}")
+        print(f"unsigned={'yes' if unsigned else 'no'}")
+        PY
+
+        cat /tmp/mcp_bundle_out.txt >> "$GITHUB_OUTPUT"
+        {
+          echo "report<<MCP_BUNDLE_REPORT"
+          echo "$REPORT"
+          echo "MCP_BUNDLE_REPORT"
+        } >> "$GITHUB_OUTPUT"
+
+        UNSIGNED=$(grep '^unsigned=' /tmp/mcp_bundle_out.txt | cut -d= -f2)
+        if [ "$BUNDLE_ALLOW_UNSIGNED" != "true" ] && [ "$UNSIGNED" = "yes" ]; then
+          echo "error: bundle is unsigned (set allow-unsigned: true to override)" >&2
+          STATUS=1
+        fi
+
+        if [ -n "$BUNDLE_BASELINE" ]; then
+          echo "--- rugpull diff ---"
+          RUG_ARGS=()
+          if [ "$BUNDLE_JSON" = "true" ]; then RUG_ARGS+=(--json); fi
+          if [ "$BUNDLE_STRICT" = "true" ]; then RUG_ARGS+=(--strict); fi
+          python -m mcp_bundle rugpull "$BUNDLE_BASELINE" "$BUNDLE_PATH" "${RUG_ARGS[@]}"
+          RUG_STATUS=$?
+          if [ $RUG_STATUS -ne 0 ]; then STATUS=$RUG_STATUS; fi
+        fi
+
+        exit $STATUS

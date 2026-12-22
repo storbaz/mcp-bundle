@@ -28,3 +28,20 @@ jobs:
           python -m mcp_bundle registry add examples/demo --registry "$SMOKE_DIR/registry.json" --source-url https://example.com/demo
           python -m mcp_bundle registry check examples/demo --registry "$SMOKE_DIR/registry.json"
           python -m mcp_bundle registry render --registry "$SMOKE_DIR/registry.json" --out "$SMOKE_DIR/index.html"
+
+  action-self-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify demo bundle with action
+        id: verify
+        uses: ./
+        with:
+          path: examples/demo
+          strict: true
+          json: true
+      - name: Check action output
+        run: |
+          echo "ok=${{ steps.verify.outputs.ok }}"
+          echo "errors=${{ steps.verify.outputs.errors }}"
+          test "${{ steps.verify.outputs.ok }}" = "true"
