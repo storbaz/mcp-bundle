@@ -1,0 +1,30 @@
+{
+  "manifestFingerprint": {
+    "description": "Canonical JSON fingerprint (RFC 8785-like subset): sort object keys recursively, compact separators (',',':'), UTF-8, no signatures field. Source formatting and key order do not affect the fingerprint.",
+    "inputManifest": {
+      "signatures": [
+        {
+          "algorithm": "sha256-pin",
+          "digest": "SHOULD_NOT_AFFECT"
+        }
+      ],
+      "version": "0.1.0",
+      "name": "@demo/hello",
+      "format": "io.modelcontextprotocol.bundle/0.1",
+      "skills": [
+        {
+          "path": "skills/hello/SKILL.md",
+          "sha256": "abc123"
+        }
+      ]
+    },
+    "canonicalWithoutSignatures": "{\"format\":\"io.modelcontextprotocol.bundle/0.1\",\"name\":\"@demo/hello\",\"skills\":[{\"path\":\"skills/hello/SKILL.md\",\"sha256\":\"abc123\"}],\"version\":\"0.1.0\"}",
+    "sha256": "28364fa04f485ae38af6afe9d12856d0ec59dd3289f81ba6695cd797b676d9f0"
+  },
+  "artifactDigest": {
+    "description": "Artifact sha256 is over the exact file bytes. Line endings are significant (this caused the v0.1.0 CI failure).",
+    "lfBytesSha256": "42a5a85434678d8e548dfa22cc75ad83ad2e7b156171244b85a28927b83cd3f3",
+    "crlfBytesSha256": "6999ec76d5fa10c2c67b68b99aab965ac36e55f608ac74bd77d7400651fb7173",
+    "same": false
+  }
+}
