@@ -208,17 +208,25 @@ Trust anchor model (to be detailed with Registry WG / security reviewers):
    `keyId` and public-key fingerprint in a local trust store, or accepts a key
    published by a trusted registry entry. First-seen keys require explicit user
    confirmation. The trust store and `install.lock` MUST record how the pin was
-   established (`tofu`, `registry` or `manual`, meaning a fingerprint compared
-   over another channel), and verification MUST report it. A `tofu` pin only
+   established (`tofu`, `registry`, `rotation`, or `manual`, meaning a
+   fingerprint compared over another channel), and verification MUST report it.
+   A pin whose source was never recorded is `unknown`. Seeing the same key again
+   checks nothing new and MUST NOT change its source; only an explicit
+   fingerprint check moves a pin to `manual`. A `tofu` pin only
    records whoever answered first and MUST NOT be shown as verified publisher
    identity.
 3. **Rotation** — publish a signed rotation statement: new key signed by old key
-   (or by a registry/root key) with an overlap window.
+   (or by a registry/root key) with an overlap window. A successor is recorded
+   as `rotation` and MUST NOT inherit `manual` from its predecessor. A rotation
+   signed only by a revoked key MUST fail.
 4. **Revocation / compromise** — revoked `keyId` fails closed. Clients check
    registry revocation status when online and retain last-known pin state
    offline. Once a revocation is known, every signature by that key fails,
    including valid ones made before it: signing time is claimed by the key
-   holder, so a stolen key can backdate it.
+   holder, so a stolen key can backdate it. For the same reason, revoking a key
+   also revokes every successor that only it vouches for, along the whole
+   chain; a successor whose own fingerprint was checked survives. A revoked
+   public key MUST NOT be accepted again under another `keyId`.
 5. **Registry role** — registries may distribute keys and verification status,
    but verification for already-pinned keys must not require registry
    availability.

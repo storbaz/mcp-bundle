@@ -22,7 +22,8 @@ class TrustError(Exception):
 
 
 # How a pin was established. "registry" is reserved: nothing here writes it yet.
-PIN_SOURCES = ("tofu", "registry", "manual")
+# "rotation" means only the previous key vouches for this one.
+PIN_SOURCES = ("tofu", "registry", "manual", "rotation")
 UNKNOWN_SOURCE = "unknown"  # pinned before the source was recorded
 
 
@@ -133,6 +134,12 @@ class TrustStore:
     def get(self, key_id: str) -> TrustedKey | None:
         return self.keys.get(key_id)
 
+    def _refuse_revoked(self, public_key: str) -> None:
+        """A revoked key stays revoked when it comes back under another keyId."""
+        for key in self.keys.values():
+            if key.status == "revoked" and key.public_key == public_key:
+                raise TrustError(f"public key was revoked as keyId {key.key_id!r}; refusing to trust it again")
+
     def pin(self, *, key_id: str, public_key: str, publisher: str = "", algorithm: str = "ed25519", note: str = "", tofu: bool = False, fingerprint: str = "") -> TrustedKey:
         if algorithm != "ed25519":
             raise TrustError(f"unsupported trust algorithm: {algorithm!r}")
@@ -160,6 +167,7 @@ class TrustStore:
             raise TrustError(
                 f"keyId {key_id!r} is not pinned; pass --trust-tofu to pin this key on first use"
             )
+        self._refuse_revoked(public_key)
         key = TrustedKey(
             key_id=key_id,
             algorithm=algorithm,
@@ -174,6 +182,7 @@ class TrustStore:
         return key
 
     def revoke(self, key_id: str, *, note: str = "") -> TrustedKey:
+        """Revoke a key and every successor that only this key vouches for."""
         key = self.keys.get(key_id)
         if key is None:
             raise TrustError(f"keyId {key_id!r} is not in trust store")
@@ -181,6 +190,23 @@ class TrustStore:
         key.revoked_at = _now()
         if note:
             key.note = note
+        # Walk through already retired keys too, or a double rotation would escape.
+        seen, pending = {key_id}, [key_id]
+        while pending:
+            parent = pending.pop()
+            for successor in self.keys.values():
+                if (
+                    successor.rotated_from != parent
+                    or successor.key_id in seen
+                    or successor.pin_source == "manual"
+                ):
+                    continue
+                seen.add(successor.key_id)
+                pending.append(successor.key_id)
+                if successor.status == "active":
+                    successor.status = "revoked"
+                    successor.revoked_at = key.revoked_at
+                    successor.note = f"predecessor {key_id} was revoked"
         return key
 
     def rotate(self, *, old_key_id: str, new_key_id: str, new_public_key: str, publisher: str = "", note: str = "") -> TrustedKey:
@@ -192,16 +218,20 @@ class TrustStore:
         existing = self.keys.get(new_key_id)
         if existing:
             raise TrustError(f"new keyId {new_key_id!r} already exists in trust store")
+        new_public_key = new_public_key.lower().strip()
+        self._refuse_revoked(new_public_key)
+        if new_public_key == old.public_key:
+            raise TrustError("the new key is the same as the old key")
         new_key = TrustedKey(
             key_id=new_key_id,
             algorithm="ed25519",
-            public_key=new_public_key.lower().strip(),
+            public_key=new_public_key,
             publisher=publisher or old.publisher,
             status="active",
             pinned_at=_now(),
             rotated_from=old_key_id,
             note=note,
-            pin_source=old.pin_source,
+            pin_source="rotation",
         )
         self.keys[new_key_id] = new_key
         old.status = "revoked"
@@ -216,7 +246,10 @@ class TrustStore:
         if existing is None:
             if not tofu:
                 return False, f"keyId {key_id!r} is not pinned (use --trust-tofu to pin on first use)"
-            self.pin(key_id=key_id, public_key=public_key, publisher=publisher, tofu=True)
+            try:
+                self.pin(key_id=key_id, public_key=public_key, publisher=publisher, tofu=True)
+            except TrustError as exc:
+                return False, str(exc)
             return True, f"pinned keyId {key_id!r} on first use ({describe_source('tofu')})"
         if existing.algorithm != "ed25519":
             return False, f"keyId {key_id!r} has unsupported algorithm {existing.algorithm!r}"

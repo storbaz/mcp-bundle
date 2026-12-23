@@ -300,12 +300,16 @@ def cmd_trust_pin(args: argparse.Namespace) -> int:
 def cmd_trust_revoke(args: argparse.Namespace) -> int:
     try:
         store = TrustStore.load(Path(args.store))
+        active = {k for k, v in store.keys.items() if v.status == "active"}
         key = store.revoke(args.key_id, note=args.note or "")
         store.save()
     except TrustError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(key.to_dict(), indent=2, ensure_ascii=False))
+    for key_id in sorted(active - {args.key_id}):
+        if store.keys[key_id].status == "revoked":
+            print(f"also revoked successor: {key_id}", file=sys.stderr)
     return 0
 
 

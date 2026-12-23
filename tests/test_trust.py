@@ -119,6 +119,62 @@ class PinSourceTests(unittest.TestCase):
         del entry["pinSource"]
         old = TrustStore(self.store.path, {"format": self.store.format, "keys": [entry]})
         self.assertEqual(old.get("k1").pin_source, "unknown")
+        # seeing the same key again checks nothing new
+        ok, message = old.check_ed25519(key_id="k1", public_key=self.public_key, tofu=True)
+        self.assertTrue(ok)
+        self.assertIn("unknown", message)
+        old.pin(key_id="k1", public_key=self.public_key, tofu=True)
+        self.assertEqual(old.get("k1").pin_source, "unknown")
+        old.pin(key_id="k1", public_key=self.public_key, fingerprint=key_fingerprint(self.public_key))
+        self.assertEqual(old.get("k1").pin_source, "manual")
+
+
+class RotationRevocationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = TrustStore.load(Path(tempfile.mkdtemp()) / "trust.json")
+        self.old, self.new, self.third = "aa" * 32, "bb" * 32, "cc" * 32
+        self.store.pin(key_id="old", public_key=self.old, fingerprint=key_fingerprint(self.old))
+
+    def test_revoked_key_cannot_name_a_successor(self) -> None:
+        self.store.revoke("old", note="compromised")
+        with self.assertRaises(TrustError):
+            self.store.rotate(old_key_id="old", new_key_id="new", new_public_key=self.new)
+        self.assertIsNone(self.store.get("new"))
+
+    def test_successor_does_not_inherit_manual(self) -> None:
+        key = self.store.rotate(old_key_id="old", new_key_id="new", new_public_key=self.new)
+        self.assertEqual(key.pin_source, "rotation")
+        _, message = self.store.check_ed25519(key_id="new", public_key=self.new)
+        self.assertIn("NOT verified", message)
+
+    def test_revoking_a_predecessor_revokes_the_whole_chain(self) -> None:
+        self.store.rotate(old_key_id="old", new_key_id="new", new_public_key=self.new)
+        self.store.rotate(old_key_id="new", new_key_id="third", new_public_key=self.third)
+        self.assertTrue(self.store.check_ed25519(key_id="third", public_key=self.third)[0])
+        self.store.revoke("new", note="compromised")
+        self.assertFalse(self.store.check_ed25519(key_id="third", public_key=self.third, tofu=True)[0])
+
+    def test_early_predecessor_reaches_the_end_of_the_chain(self) -> None:
+        self.store.rotate(old_key_id="old", new_key_id="new", new_public_key=self.new)
+        self.store.rotate(old_key_id="new", new_key_id="third", new_public_key=self.third)
+        self.store.revoke("old", note="compromised")
+        self.assertFalse(self.store.check_ed25519(key_id="third", public_key=self.third, tofu=True)[0])
+
+    def test_successor_checked_by_fingerprint_survives(self) -> None:
+        self.store.rotate(old_key_id="old", new_key_id="new", new_public_key=self.new)
+        self.store.pin(key_id="new", public_key=self.new, fingerprint=key_fingerprint(self.new))
+        self.store.revoke("old", note="compromised")
+        self.assertTrue(self.store.check_ed25519(key_id="new", public_key=self.new)[0])
+
+    def test_revoked_key_cannot_return_under_another_id(self) -> None:
+        self.store.pin(key_id="other", public_key=self.new, tofu=True)
+        self.store.revoke("old", note="compromised")
+        self.assertFalse(self.store.check_ed25519(key_id="again", public_key=self.old, tofu=True)[0])
+        with self.assertRaises(TrustError):
+            self.store.pin(key_id="again", public_key=self.old, fingerprint=key_fingerprint(self.old))
+        with self.assertRaises(TrustError):
+            self.store.rotate(old_key_id="other", new_key_id="again", new_public_key=self.old)
+        self.assertIsNone(self.store.get("again"))
 
 
 @unittest.skipIf(Ed25519PrivateKey is None, "cryptography not installed")
