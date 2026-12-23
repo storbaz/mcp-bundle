@@ -207,13 +207,18 @@ Trust anchor model (to be detailed with Registry WG / security reviewers):
 2. **First install (TOFU/pin)** — on first trust, client pins `publisher`,
    `keyId` and public-key fingerprint in a local trust store, or accepts a key
    published by a trusted registry entry. First-seen keys require explicit user
-   confirmation.
+   confirmation. The trust store and `install.lock` MUST record how the pin was
+   established (`tofu`, `registry` or `manual`, meaning a fingerprint compared
+   over another channel), and verification MUST report it. A `tofu` pin only
+   records whoever answered first and MUST NOT be shown as verified publisher
+   identity.
 3. **Rotation** — publish a signed rotation statement: new key signed by old key
    (or by a registry/root key) with an overlap window.
 4. **Revocation / compromise** — revoked `keyId` fails closed. Clients check
    registry revocation status when online and retain last-known pin state
-   offline; signatures made after a compromise/revocation timestamp are
-   untrusted.
+   offline. Once a revocation is known, every signature by that key fails,
+   including valid ones made before it: signing time is claimed by the key
+   holder, so a stolen key can backdate it.
 5. **Registry role** — registries may distribute keys and verification status,
    but verification for already-pinned keys must not require registry
    availability.

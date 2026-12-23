@@ -44,7 +44,7 @@ from .rugpull import compare_bundles
 from .skill_server import SkillServer
 from .skills import build_skill_entry, verify_skill_directory
 from .verify import verify_bundle
-from .trust import TrustStore, TrustError
+from .trust import TrustStore, TrustError, describe_source
 
 SKILL_TEMPLATE = """---
 name: hello
@@ -287,6 +287,7 @@ def cmd_trust_pin(args: argparse.Namespace) -> int:
             publisher=args.publisher or "",
             note=args.note or "",
             tofu=True,
+            fingerprint=args.fingerprint or "",
         )
         store.save()
     except TrustError as exc:
@@ -321,7 +322,7 @@ def cmd_trust_list(args: argparse.Namespace) -> int:
         print("no trusted keys")
         return 0
     for key in store.keys.values():
-        print(f"{key.status}\t{key.key_id}\t{key.publisher}\t{key.public_key[:16]}...")
+        print(f"{key.status}\t{key.key_id}\t{key.publisher}\t{key.public_key[:16]}...\t{describe_source(key.pin_source)}")
     return 0
 
 
@@ -546,6 +547,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_trust_pin.add_argument("--key-id", required=True)
     p_trust_pin.add_argument("--public-key", required=True, help="Ed25519 public key hex")
     p_trust_pin.add_argument("--publisher", default="")
+    p_trust_pin.add_argument("--fingerprint", default="", help="SHA-256 of the raw public key, obtained from the publisher over another channel; records the pin as manual instead of tofu")
     p_trust_pin.add_argument("--note", default="")
     p_trust_pin.set_defaults(func=cmd_trust_pin)
 

@@ -5,8 +5,15 @@ from argparse import Namespace
 from pathlib import Path
 
 from mcp_bundle.cli import cmd_init
-from mcp_bundle.trust import TrustStore, TrustError
+from mcp_bundle.installer import InstallError, install_bundle
+from mcp_bundle.manifest import MANIFEST_FILE, canonical_bytes, load_raw, sha256_bytes
+from mcp_bundle.trust import TrustStore, TrustError, key_fingerprint
 from mcp_bundle.verify import verify_bundle
+
+try:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+except ImportError:
+    Ed25519PrivateKey = None
 
 
 class TrustStoreTests(unittest.TestCase):
@@ -89,6 +96,75 @@ class VerifyTrustIntegrationTests(unittest.TestCase):
         report = verify_bundle(root, trust_store=bad)
         codes = {f.code for f in report.findings}
         self.assertIn("TRUST_STORE_INVALID", codes)
+
+
+class PinSourceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = TrustStore.load(Path(tempfile.mkdtemp()) / "trust.json")
+        self.public_key = "aa" * 32
+
+    def test_only_a_matching_fingerprint_makes_a_pin_manual(self) -> None:
+        with self.assertRaises(TrustError):
+            self.store.pin(key_id="k1", public_key=self.public_key, tofu=True, fingerprint="00" * 32)
+        self.assertIsNone(self.store.get("k1"))
+        self.assertEqual(self.store.pin(key_id="k1", public_key=self.public_key, tofu=True).pin_source, "tofu")
+        _, message = self.store.check_ed25519(key_id="k1", public_key=self.public_key)
+        self.assertIn("NOT verified", message)
+        self.store.pin(key_id="k1", public_key=self.public_key, fingerprint=key_fingerprint(self.public_key))
+        self.assertEqual(self.store.get("k1").pin_source, "manual")
+
+    def test_old_stores_do_not_gain_a_source(self) -> None:
+        self.store.pin(key_id="k1", public_key=self.public_key, tofu=True)
+        entry = self.store.get("k1").to_dict()
+        del entry["pinSource"]
+        old = TrustStore(self.store.path, {"format": self.store.format, "keys": [entry]})
+        self.assertEqual(old.get("k1").pin_source, "unknown")
+
+
+@unittest.skipIf(Ed25519PrivateKey is None, "cryptography not installed")
+class SignedBundleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.root = self.tmp / "bundle"
+        self.store_path = self.tmp / "trust.json"
+        cmd_init(Namespace(path=str(self.root), name="@test/bundle", force=False))
+        raw = load_raw(self.root)
+        raw.pop("signatures", None)
+        key = Ed25519PrivateKey.generate()
+        raw["signatures"] = [
+            {
+                "algorithm": "ed25519",
+                "keyId": "k1",
+                "publicKey": key.public_key().public_bytes_raw().hex(),
+                "signature": key.sign(sha256_bytes(canonical_bytes(raw)).encode()).hex(),
+            }
+        ]
+        (self.root / MANIFEST_FILE).write_text(json.dumps(raw), encoding="utf-8")
+
+    def install(self, name: str, **kwargs):
+        return install_bundle(
+            self.root, self.tmp / name, trust_store=self.store_path, require_trust=True, **kwargs
+        )
+
+    def test_lock_and_report_name_the_pin_source(self) -> None:
+        lock = self.install("installed", trust_tofu=True)
+        self.assertEqual([p["source"] for p in lock["trust"]["pins"]], ["tofu"])
+        report = verify_bundle(self.root, trust_store=self.store_path, require_trust=True)
+        self.assertTrue(report.ok)
+        pinned = next(f for f in report.findings if f.code == "TRUST_KEY_PINNED")
+        self.assertIn("tofu", pinned.message)
+
+    def test_signed_before_revocation_installed_after_fails(self) -> None:
+        self.install("before", trust_tofu=True)
+        store = TrustStore.load(self.store_path)
+        store.revoke("k1", note="compromised")
+        store.save()
+        self.assertNotIn("ED25519_INVALID", {f.code for f in verify_bundle(self.root).findings})
+        with self.assertRaises(InstallError):
+            self.install("after", trust_tofu=True)
+        self.assertFalse((self.tmp / "after").exists())
 
 
 if __name__ == "__main__":

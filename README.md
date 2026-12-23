@@ -111,6 +111,8 @@ mcp-bundle trust pin --store trust.json --key-id publisher-2026 --public-key <HE
 mcp-bundle verify ./my-bundle --trust-store trust.json --require-trust
 mcp-bundle install ./my-bundle ./installed --trust-store trust.json --require-trust
 # primera vez (TOFU explícito): añade --trust-tofu
+# si has contrastado la huella por otro canal, el pin queda como "manual" y no como "tofu":
+mcp-bundle trust pin --store trust.json --key-id publisher-2026 --public-key <HEX> --fingerprint <SHA256>
 mcp-bundle trust revoke --store trust.json --key-id publisher-2026 --note compromised
 ```
 

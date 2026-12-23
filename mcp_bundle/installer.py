@@ -24,7 +24,9 @@ from .manifest import (
     sha256_bytes,
 )
 from .rugpull import compare_raw
+from .trust import TrustStore, key_fingerprint
 from .verify import _safe_path as safe_path
+from .trust import TrustStore, key_fingerprint
 from .verify import verify_bundle
 
 LOCK_FILE = "install.lock.json"
@@ -202,6 +204,21 @@ def install_bundle(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(resolved.read_bytes())
 
+    pins: list[dict[str, Any]] = []
+    if trust_store:
+        store = TrustStore.load(Path(trust_store))
+        for signature in raw.get("signatures") or []:
+            key = store.get(str(signature.get("keyId", "")))
+            if key and signature.get("algorithm") == "ed25519":
+                pins.append(
+                    {
+                        "keyId": key.key_id,
+                        "source": key.pin_source,
+                        "fingerprint": key_fingerprint(key.public_key),
+                        "pinnedAt": key.pinned_at,
+                    }
+                )
+
     lock: dict[str, Any] = {
         "format": "io.modelcontextprotocol.bundle/install/0.1",
         "name": manifest.name,
@@ -217,6 +234,7 @@ def install_bundle(
             "tofu": trust_tofu,
             "required": require_trust,
             "publisher": publisher or None,
+            "pins": pins,
         },
     }
     (destination / LOCK_FILE).write_text(

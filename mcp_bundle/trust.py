@@ -7,6 +7,7 @@ and auditable. Registries may distribute signed trust metadata out of band.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -18,6 +19,27 @@ TRUST_FORMAT = "io.modelcontextprotocol.bundle/trust-store/0.1"
 
 class TrustError(Exception):
     """Trust policy violation or invalid trust store."""
+
+
+# How a pin was established. "registry" is reserved: nothing here writes it yet.
+PIN_SOURCES = ("tofu", "registry", "manual")
+UNKNOWN_SOURCE = "unknown"  # pinned before the source was recorded
+
+
+def key_fingerprint(public_key: str) -> str:
+    """SHA-256 of the raw public key bytes, for out-of-band comparison."""
+    try:
+        return hashlib.sha256(bytes.fromhex(public_key.strip())).hexdigest()
+    except ValueError as exc:
+        raise TrustError("publicKey must be hexadecimal") from exc
+
+
+def describe_source(source: str) -> str:
+    if source == "manual":
+        return "pin source: manual, fingerprint checked out of band"
+    if source == "registry":
+        return "pin source: registry"
+    return f"pin source: {source}, publisher identity NOT verified"
 
 
 def _now() -> str:
@@ -35,6 +57,7 @@ class TrustedKey:
     rotated_from: str | None = None
     revoked_at: str | None = None
     note: str = ""
+    pin_source: str = UNKNOWN_SOURCE
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TrustedKey":
@@ -48,6 +71,7 @@ class TrustedKey:
             rotated_from=data.get("rotatedFrom"),
             revoked_at=data.get("revokedAt"),
             note=str(data.get("note", "")),
+            pin_source=source if (source := data.get("pinSource")) in PIN_SOURCES else UNKNOWN_SOURCE,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +82,7 @@ class TrustedKey:
             "publisher": self.publisher,
             "status": self.status,
             "pinnedAt": self.pinned_at,
+            "pinSource": self.pin_source,
         }
         if self.rotated_from:
             out["rotatedFrom"] = self.rotated_from
@@ -108,7 +133,7 @@ class TrustStore:
     def get(self, key_id: str) -> TrustedKey | None:
         return self.keys.get(key_id)
 
-    def pin(self, *, key_id: str, public_key: str, publisher: str = "", algorithm: str = "ed25519", note: str = "", tofu: bool = False) -> TrustedKey:
+    def pin(self, *, key_id: str, public_key: str, publisher: str = "", algorithm: str = "ed25519", note: str = "", tofu: bool = False, fingerprint: str = "") -> TrustedKey:
         if algorithm != "ed25519":
             raise TrustError(f"unsupported trust algorithm: {algorithm!r}")
         public_key = public_key.lower().strip()
@@ -116,6 +141,10 @@ class TrustStore:
             raise TrustError("keyId is required")
         if not public_key:
             raise TrustError("publicKey is required")
+        if fingerprint:
+            expected = fingerprint.lower().replace(":", "").strip()
+            if key_fingerprint(public_key) != expected:
+                raise TrustError(f"fingerprint for keyId {key_id!r} does not match the public key; refusing to pin")
         existing = self.keys.get(key_id)
         if existing:
             if existing.public_key != public_key:
@@ -124,8 +153,10 @@ class TrustStore:
                 )
             if existing.status == "revoked":
                 raise TrustError(f"keyId {key_id!r} is revoked; refusing to pin")
+            if fingerprint:
+                existing.pin_source = "manual"
             return existing
-        if not tofu:
+        if not tofu and not fingerprint:
             raise TrustError(
                 f"keyId {key_id!r} is not pinned; pass --trust-tofu to pin this key on first use"
             )
@@ -137,6 +168,7 @@ class TrustStore:
             status="active",
             pinned_at=_now(),
             note=note,
+            pin_source="manual" if fingerprint else "tofu",
         )
         self.keys[key_id] = key
         return key
@@ -169,6 +201,7 @@ class TrustStore:
             pinned_at=_now(),
             rotated_from=old_key_id,
             note=note,
+            pin_source=old.pin_source,
         )
         self.keys[new_key_id] = new_key
         old.status = "revoked"
@@ -184,11 +217,11 @@ class TrustStore:
             if not tofu:
                 return False, f"keyId {key_id!r} is not pinned (use --trust-tofu to pin on first use)"
             self.pin(key_id=key_id, public_key=public_key, publisher=publisher, tofu=True)
-            return True, f"pinned keyId {key_id!r} on first use (TOFU)"
+            return True, f"pinned keyId {key_id!r} on first use ({describe_source('tofu')})"
         if existing.algorithm != "ed25519":
             return False, f"keyId {key_id!r} has unsupported algorithm {existing.algorithm!r}"
         if existing.status == "revoked":
             return False, f"keyId {key_id!r} is revoked"
         if existing.public_key != public_key:
             return False, f"public key for keyId {key_id!r} does not match pinned key"
-        return True, f"keyId {key_id!r} matches pinned trust store entry"
+        return True, f"keyId {key_id!r} matches pinned trust store entry ({describe_source(existing.pin_source)})"
