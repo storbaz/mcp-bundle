@@ -135,6 +135,12 @@ class RotationRevocationTests(unittest.TestCase):
         self.old, self.new, self.third = "aa" * 32, "bb" * 32, "cc" * 32
         self.store.pin(key_id="old", public_key=self.old, fingerprint=key_fingerprint(self.old))
 
+    def test_rotation_needs_the_old_key_pinned_in_this_store(self) -> None:
+        other = TrustStore.load(Path(tempfile.mkdtemp()) / "trust.json")
+        with self.assertRaises(TrustError):
+            other.rotate(old_key_id="old", new_key_id="new", new_public_key=self.new)
+        self.assertEqual(other.keys, {})
+
     def test_revoked_key_cannot_name_a_successor(self) -> None:
         self.store.revoke("old", note="compromised")
         with self.assertRaises(TrustError):

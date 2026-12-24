@@ -218,7 +218,11 @@ Trust anchor model (to be detailed with Registry WG / security reviewers):
 3. **Rotation** — publish a signed rotation statement: new key signed by old key
    (or by a registry/root key) with an overlap window. A successor is recorded
    as `rotation` and MUST NOT inherit `manual` from its predecessor. A rotation
-   signed only by a revoked key MUST fail.
+   signed only by a revoked key MUST fail. A statement proves that the old key
+   vouched for the new one, not that this store ever trusted the old key: it
+   MUST be refused when the old key is not pinned in the store that receives it,
+   or is revoked there, even if the signature is valid. The old key is matched
+   by its public key, not only by its `keyId`, which is a local label.
 4. **Revocation / compromise** — revoked `keyId` fails closed. Clients check
    registry revocation status when online and retain last-known pin state
    offline. Once a revocation is known, every signature by that key fails,
