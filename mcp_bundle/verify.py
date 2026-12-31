@@ -55,7 +55,8 @@ WRITE_VERB = re.compile(r"^(delete|remove|write|send|execute|upload|update|push)
 def _safe_path(root: Path, relative: str) -> Path | None:
     """Resolve an artifact path, refusing traversal and symlink escapes."""
     candidate = Path(relative)
-    if candidate.is_absolute() or candidate.drive:
+    # ".." can leave the source and come back, but then land outside the install folder.
+    if candidate.is_absolute() or candidate.drive or ".." in candidate.parts:
         return None
     resolved_root = root.resolve()
     resolved = (root / candidate).resolve()
@@ -86,7 +87,7 @@ def _check_manifest(raw: dict[str, Any], report: Report) -> BundleManifest | Non
     return manifest
 
 
-def _check_artifacts(root: Path, manifest: BundleManifest, report: Report) -> None:
+def _check_artifacts(root: Path, manifest: BundleManifest, report: Report, *, signed: bool) -> None:
     validator = ToolPoisoningValidator(manifest.allow_outbound)
     for artifact in manifest.artifacts:
         resolved = _safe_path(root, artifact.path)
@@ -118,9 +119,10 @@ def _check_artifacts(root: Path, manifest: BundleManifest, report: Report) -> No
                     )
                 )
         else:
+            # A signature covers the manifest only: without a pin the file can change under it.
             report.add(
                 Finding(
-                    "warning",
+                    "error" if signed else "warning",
                     "INTEGRITY_UNPINNED",
                     "artifact has no sha256 pin",
                     artifact.path,
@@ -370,11 +372,13 @@ def verify_bundle(
     manifest = _check_manifest(raw, result)
     if manifest is None:
         return result
-    _check_artifacts(root, manifest, result)
+    _check_artifacts(root, manifest, result, signed=bool(raw.get("signatures")))
     _check_skills(root, manifest, result)
     _check_servers(manifest, result)
     _check_signatures(raw, result, trust_store=store, trust_tofu=trust_tofu, require_trust=require_trust, publisher=publisher)
-    if require_trust and not any(f.code == "TRUST_KEY_PINNED" for f in result.findings):
+    # With a trust store, swapping the publisher signature for a plain pin must not pass.
+    needs_trust = require_trust or (store is not None and bool(raw.get("signatures")))
+    if needs_trust and not any(f.code == "TRUST_KEY_PINNED" for f in result.findings):
         result.add(
             Finding(
                 "error",

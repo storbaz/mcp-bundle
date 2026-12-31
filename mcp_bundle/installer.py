@@ -26,7 +26,6 @@ from .manifest import (
 from .rugpull import compare_raw
 from .trust import TrustStore, key_fingerprint
 from .verify import _safe_path as safe_path
-from .trust import TrustStore, key_fingerprint
 from .verify import verify_bundle
 
 LOCK_FILE = "install.lock.json"
@@ -104,6 +103,9 @@ def install_bundle(
     if not report.ok:
         codes = ", ".join(sorted({f.code for f in report.errors}))
         raise InstallError(f"verification failed: {codes}")
+    unpinned = sorted(f.path for f in report.findings if f.code == "INTEGRITY_UNPINNED")
+    if unpinned:
+        raise InstallError(f"artifacts without sha256: {', '.join(unpinned)}")
 
     raw = load_raw(source)
     try:
@@ -111,12 +113,15 @@ def install_bundle(
     except ManifestError as exc:
         raise InstallError(f"invalid manifest: {exc}") from exc
 
-    if not raw.get("signatures") and not allow_unsigned:
+    # A sha256-pin is not a signature: anyone who edits the bundle can recompute it.
+    signed = any(f.code in {"ED25519_OK", "HMAC_OK"} for f in report.findings)
+    if not signed and not allow_unsigned:
         raise InstallError(
-            "bundle is unsigned; refuse to install (pass --allow-unsigned for an explicit local trust decision)"
+            "bundle is unsigned (a sha256-pin is not a signature); refuse to install "
+            "(pass --allow-unsigned for an explicit local trust decision)"
         )
-    if require_signature and not raw.get("signatures"):
-        raise InstallError("bundle is unsigned and --require-signature was set")
+    if require_signature and not signed:
+        raise InstallError("bundle is unsigned (a sha256-pin is not a signature) and --require-signature was set")
 
     if baseline is not None:
         try:
@@ -201,6 +206,8 @@ def install_bundle(
         if resolved is None or not resolved.is_file() or resolved.is_symlink():
             raise InstallError(f"unsafe or missing file: {relative}")
         target = destination / relative
+        if not target.resolve().is_relative_to(destination.resolve()):
+            raise InstallError(f"file would be written outside the destination: {relative}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(resolved.read_bytes())
 

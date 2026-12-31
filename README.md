@@ -69,6 +69,7 @@ mcp-bundle verify mi-bundle
 | Código | Qué detecta |
 | --- | --- |
 | `INTEGRITY_MISMATCH` | El fichero no coincide con su `sha256` pinnado |
+| `INTEGRITY_UNPINNED` | Falta el `sha256` de un fichero: aviso, error si el bundle está firmado, y nunca se instala |
 | `PATH_UNSAFE` | Rutas absolutas, `..`, symlinks que salen del bundle |
 | `SECRET_*` | Claves API, tokens, llaves privadas embebidas |
 | `POISON_INSTRUCTION_OVERRIDE` | "ignore previous instructions…" en descripciones |
@@ -84,7 +85,7 @@ El detector de poisoning escanea nombre, descripción **y todos los strings del 
 
 ## Actualizar sin rug-pull
 
-`rugpull` compara dos manifiestos y avisa de **capability creep**: tools nuevos, hosts de salida nuevos, variables de entorno heredadas, comandos cambiados, artefactos modificados y descripciones envenenadas. `--strict` falla también con warnings (cualquier adición de capacidad).
+`rugpull` compara dos manifiestos y avisa de **capability creep**: tools nuevos, hosts de salida nuevos, variables de entorno heredadas, comandos o argumentos cambiados, `inputSchema` o `readOnlyHint` distintos, artefactos modificados y descripciones envenenadas. `--strict` falla también con warnings (cualquier adición de capacidad).
 
 `install` no ejecuta nada: verifica, aplica una política, copia **solo los ficheros declarados** y escribe `install.lock.json` con lo que realmente se permitió.
 
@@ -99,7 +100,7 @@ El detector de poisoning escanea nombre, descripción **y todos los strings del 
 }
 ```
 
-Lista vacía = permitir todo lo declarado. Fail-closed por defecto: un bundle sin firmar se rechaza salvo `--allow-unsigned` (solo para fuentes locales de confianza explícita), y cualquier tool/env/outbound declarado fuera de la policy hace fallar la instalación salvo `--allow-narrowing`. `--baseline v1` rechaza además cambios de capacidad respecto a v1; `--require-signature` se mantiene por compatibilidad.
+Lista vacía = permitir todo lo declarado. Fail-closed por defecto: un bundle sin firma Ed25519 o HMAC se rechaza (un `sha256-pin` no cuenta: cualquiera puede recalcularlo) salvo `--allow-unsigned` (solo para fuentes locales de confianza explícita), y cualquier tool/env/outbound declarado fuera de la policy hace fallar la instalación salvo `--allow-narrowing`. `--baseline v1` rechaza además cambios de capacidad respecto a v1; `--require-signature` se mantiene por compatibilidad.
 
 ### Trust store (TOFU / revocación)
 
@@ -116,7 +117,7 @@ mcp-bundle trust pin --store trust.json --key-id publisher-2026 --public-key <HE
 mcp-bundle trust revoke --store trust.json --key-id publisher-2026 --note compromised
 ```
 
-Si la `keyId` no está pineada, la clave no coincide, o está revocada, la verificación falla (fail closed).
+Con un trust store, un bundle firmado necesita siempre una clave pineada, aunque no se pase `--require-trust`. Si la `keyId` no está pineada, la clave no coincide, o está revocada, la verificación falla (fail closed).
 
 ## Badge y registro mínimo
 

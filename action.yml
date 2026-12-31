@@ -24,7 +24,7 @@ inputs:
     required: false
     default: ""
   allow-unsigned:
-    description: "Allow unsigned bundles (not recommended)"
+    description: "Allow bundles without an Ed25519 or HMAC signature (not recommended)"
     required: false
     default: "false"
   trust-store:
@@ -66,7 +66,7 @@ runs:
       shell: bash
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "${{ github.action_path }}"
+        python -m pip install "${{ github.action_path }}[crypto]"
 
     - name: Verify bundle
       id: verify
@@ -82,14 +82,18 @@ runs:
       run: |
         set +e
         ARGS=()
-        if [ "$BUNDLE_JSON" = "true" ]; then ARGS+=(--json); fi
         if [ "$BUNDLE_STRICT" = "true" ]; then ARGS+=(--strict); fi
         if [ -n "$BUNDLE_TRUST_STORE" ]; then ARGS+=(--trust-store "$BUNDLE_TRUST_STORE"); fi
         if [ "$BUNDLE_REQUIRE_TRUST" = "true" ]; then ARGS+=(--require-trust); fi
 
-        REPORT=$(python -m mcp_bundle verify "$BUNDLE_PATH" "${ARGS[@]}" 2>&1)
+        # The decision always reads the JSON report; "json" only changes what is printed.
+        REPORT=$(python -m mcp_bundle verify "$BUNDLE_PATH" "${ARGS[@]}" --json)
         STATUS=$?
-        echo "$REPORT"
+        if [ "$BUNDLE_JSON" = "true" ]; then
+          echo "$REPORT"
+        else
+          python -m mcp_bundle verify "$BUNDLE_PATH" "${ARGS[@]}"
+        fi
 
         REPORT_TEXT="$REPORT" python - <<'PY' > /tmp/mcp_bundle_out.txt
         import json, os
@@ -99,9 +103,11 @@ runs:
             ok = str(d.get("ok", False)).lower()
             errors = int(d.get("errors", 0))
             warnings = int(d.get("warnings", 0))
-            unsigned = any(f.get("code") == "UNSIGNED" for f in d.get("findings", []))
+            codes = {f.get("code") for f in d.get("findings", [])}
+            # A sha256-pin is not a signature: anyone who edits the bundle can recompute it.
+            unsigned = not codes & {"ED25519_OK", "HMAC_OK"}
         except Exception:
-            ok, errors, warnings, unsigned = "false", 1, 0, False
+            ok, errors, warnings, unsigned = "false", 1, 0, True
         print(f"ok={ok}")
         print(f"errors={errors}")
         print(f"warnings={warnings}")
@@ -117,7 +123,7 @@ runs:
 
         UNSIGNED=$(grep '^unsigned=' /tmp/mcp_bundle_out.txt | cut -d= -f2)
         if [ "$BUNDLE_ALLOW_UNSIGNED" != "true" ] && [ "$UNSIGNED" = "yes" ]; then
-          echo "error: bundle is unsigned (set allow-unsigned: true to override)" >&2
+          echo "error: bundle has no valid publisher signature (set allow-unsigned: true to override)" >&2
           STATUS=1
         fi
 

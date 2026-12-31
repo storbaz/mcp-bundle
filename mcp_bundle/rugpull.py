@@ -18,6 +18,7 @@ from .manifest import (
     MANIFEST_FILE,
     BundleManifest,
     ManifestError,
+    ToolDef,
     load_raw,
     parse_manifest,
 )
@@ -26,7 +27,7 @@ from .manifest import (
 @dataclass(frozen=True, slots=True)
 class Snapshot:
     manifest: BundleManifest
-    tools: dict[str, str]
+    tools: dict[str, ToolDef]
     servers: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...], str]]
     artifacts: dict[str, str]
     outbound: frozenset[str]
@@ -35,7 +36,7 @@ class Snapshot:
 def snapshot(raw: dict[str, Any]) -> Snapshot:
     manifest = parse_manifest(raw)
     tools = {
-        f"{server.id}.{tool.name}": tool.description
+        f"{server.id}.{tool.name}": tool
         for server in manifest.servers
         for tool in server.tools
     }
@@ -59,6 +60,14 @@ def snapshot(raw: dict[str, Any]) -> Snapshot:
     )
 
 
+def _is_signed(raw: dict[str, Any]) -> bool:
+    """A sha256-pin does not count: it says nothing about who published the bundle."""
+    return any(
+        isinstance(s, dict) and s.get("algorithm") in {"ed25519", "hmac-sha256"}
+        for s in raw.get("signatures") or []
+    )
+
+
 def _load(root: Path) -> dict[str, Any]:
     return load_raw(root)
 
@@ -78,13 +87,22 @@ def compare_raw(old: dict[str, Any], new: dict[str, Any]) -> Report:
         report.add(
             Finding("warning", "RUG_TOOL_ADDED", f"new tool {tool!r} in v2", tool)
         )
-        for finding in validator.scan(after.tools[tool], tool, "new description"):
+        for finding in validator.scan(after.tools[tool].description, tool, "new description"):
             report.add(finding)
     for tool in sorted(set(before.tools) - set(after.tools)):
         report.add(Finding("info", "RUG_TOOL_REMOVED", f"tool {tool!r} removed", tool))
 
     for tool in sorted(set(before.tools) & set(after.tools)):
-        if before.tools[tool] != after.tools[tool]:
+        old_tool, new_tool = before.tools[tool], after.tools[tool]
+        if old_tool.input_schema != new_tool.input_schema:
+            report.add(
+                Finding("warning", "RUG_SCHEMA_CHANGED", f"input schema of {tool!r} changed", tool)
+            )
+        if old_tool.read_only_hint != new_tool.read_only_hint:
+            report.add(
+                Finding("warning", "RUG_READ_ONLY_CHANGED", f"readOnlyHint of {tool!r} changed", tool)
+            )
+        if old_tool.description != new_tool.description:
             report.add(
                 Finding(
                     "warning",
@@ -93,7 +111,7 @@ def compare_raw(old: dict[str, Any], new: dict[str, Any]) -> Report:
                     tool,
                 )
             )
-            for finding in validator.scan(after.tools[tool], tool, "new description"):
+            for finding in validator.scan(new_tool.description, tool, "new description"):
                 report.add(finding)
 
     for host in sorted(after.outbound - before.outbound):
@@ -116,6 +134,15 @@ def compare_raw(old: dict[str, Any], new: dict[str, Any]) -> Report:
                     "error",
                     "RUG_COMMAND_CHANGED",
                     "transport, command or url changed",
+                    server_id,
+                )
+            )
+        if config[2] != previous[2]:
+            report.add(
+                Finding(
+                    "warning",
+                    "RUG_ARGS_CHANGED",
+                    f"arguments changed: {list(previous[2])} -> {list(config[2])}",
                     server_id,
                 )
             )
@@ -152,7 +179,7 @@ def compare_raw(old: dict[str, Any], new: dict[str, Any]) -> Report:
                     "warning", "RUG_ARTIFACT_ADDED", f"new artifact {artifact_id!r}", artifact_id
                 )
             )
-        elif previous and digest and previous != digest:
+        elif previous != digest:
             report.add(
                 Finding(
                     "warning",
@@ -176,7 +203,7 @@ def compare_raw(old: dict[str, Any], new: dict[str, Any]) -> Report:
                 f"{before.manifest.version} -> {after.manifest.version}",
             )
         )
-    if old.get("signatures") and not new.get("signatures"):
+    if _is_signed(old) and not _is_signed(new):
         report.add(
             Finding("warning", "RUG_SIGNATURE_REMOVED", "bundle is no longer signed")
         )
