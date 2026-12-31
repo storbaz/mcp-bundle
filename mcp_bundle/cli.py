@@ -24,6 +24,7 @@ from .manifest import (
     ManifestError,
     canonical_bytes,
     load_raw,
+    parse_manifest,
     sha256_bytes,
     sha256_file,
     write_raw,
@@ -43,7 +44,7 @@ from .registry import (
 from .rugpull import compare_bundles
 from .skill_server import SkillServer
 from .skills import build_skill_entry, verify_skill_directory
-from .verify import verify_bundle
+from .verify import artifact_file, verify_bundle
 from .trust import TrustStore, TrustError, describe_source
 
 SKILL_TEMPLATE = """---
@@ -194,12 +195,34 @@ def cmd_pack(args: argparse.Namespace) -> int:
     if not root.is_dir():
         print(f"error: not a directory: {root}", file=sys.stderr)
         return 2
+    try:
+        manifest = parse_manifest(load_raw(root))
+    except (ManifestError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    # Only declared files: the folder may also hold .env, .git or private keys.
+    files = {MANIFEST_FILE: root / MANIFEST_FILE}
+    for artifact in manifest.artifacts:
+        path = artifact_file(root, artifact.path)
+        if path is None:
+            print(f"error: missing or unsafe artifact: {artifact.path!r}", file=sys.stderr)
+            return 1
+        files[path.relative_to(root).as_posix()] = path
     out = Path(args.out) if args.out else root.with_suffix(".mcpb")
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(root.rglob("*")):
-            if path.is_file():
-                archive.write(path, path.relative_to(root).as_posix())
-    print(f"packed {out}")
+        for name, path in sorted(files.items()):
+            archive.write(path, name)
+    print(f"packed {out} ({len(files)} declared files)")
+    # A skill may reference scripts that nobody declared: say so instead of shipping it broken.
+    folders = {(root / a.path).resolve().parent for a in manifest.skills} - {root}
+    left_out = {
+        path.relative_to(root).as_posix()
+        for folder in folders
+        for path in folder.rglob("*")
+        if path.is_file()
+    } - files.keys()
+    for name in sorted(left_out):
+        print(f"warning: not declared, left out: {name}", file=sys.stderr)
     return 0
 
 
@@ -333,7 +356,10 @@ def cmd_trust_list(args: argparse.Namespace) -> int:
 def cmd_badge(args: argparse.Namespace) -> int:
     try:
         badge = build_badge(
-            Path(args.path), strict=args.strict, base_url=args.base_url
+            Path(args.path),
+            strict=args.strict,
+            base_url=args.base_url,
+            trust_store=args.trust_store,
         )
     except (RegistryError, ManifestError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -363,6 +389,7 @@ def cmd_registry_add(args: argparse.Namespace) -> int:
             source_url=args.source_url,
             package=args.package,
             force=args.force,
+            trust_store=args.trust_store,
         )
     except (RegistryError, ManifestError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -505,6 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_badge.add_argument("--markdown", action="store_true", help="print a README snippet")
     p_badge.add_argument("--strict", action="store_true", help="refuse bundles with warnings")
     p_badge.add_argument("--base-url", default="", help="public base URL for badge/verify links")
+    p_badge.add_argument("--trust-store", help="path to trusted publisher keys JSON")
     p_badge.set_defaults(func=cmd_badge)
 
     p_registry = sub.add_parser("registry", help="minimal registry of verified bundles")
@@ -519,6 +547,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg_add.add_argument("--base-url", default="")
     p_reg_add.add_argument("--force", action="store_true", help="replace an existing entry")
     p_reg_add.add_argument("--json", action="store_true")
+    p_reg_add.add_argument("--trust-store", help="path to trusted publisher keys JSON")
     p_reg_add.set_defaults(func=cmd_registry_add)
 
     p_reg_check = registry_sub.add_parser("check", help="compare a bundle with its registration")

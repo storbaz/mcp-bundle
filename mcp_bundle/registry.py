@@ -51,14 +51,16 @@ def build_badge(
     strict: bool = False,
     base_url: str = "",
     now: str | None = None,
+    trust_store: Path | str | None = None,
 ) -> dict[str, Any]:
     """Verify a bundle and return a portable badge document.
 
     Raises ``RegistryError`` if the bundle has errors, or warnings when
-    ``strict`` is set. ``now`` exists for reproducible tests.
+    ``strict`` is set. ``now`` exists for reproducible tests. An Ed25519
+    signature only counts as authenticated with a ``trust_store`` that pins its key.
     """
     root = Path(root)
-    report = verify_bundle(root)
+    report = verify_bundle(root, trust_store=trust_store)
     if report.errors:
         details = "; ".join(f.code for f in report.errors)
         raise RegistryError(f"bundle verification failed: {details}")
@@ -75,8 +77,9 @@ def build_badge(
         {str(s.get("algorithm", "")) for s in signatures if s.get("algorithm")}
     )
     key_ids = sorted({str(s.get("keyId", "")) for s in signatures if s.get("keyId")})
+    # ED25519_OK alone is not enough: anyone can sign with a key of their own.
     authenticated = any(
-        f.code in {"HMAC_OK", "ED25519_OK"} for f in report.findings
+        f.code in {"HMAC_OK", "TRUST_KEY_PINNED"} for f in report.findings
     )
     integrity_pinned = any(f.code == "PIN_OK" for f in report.findings)
 
@@ -198,9 +201,12 @@ def add_entry(
     package: Path | str | None = None,
     force: bool = False,
     now: str | None = None,
+    trust_store: Path | str | None = None,
 ) -> dict[str, Any]:
     """Verify a bundle and add (or replace) its entry in the registry."""
-    badge = build_badge(root, strict=strict, base_url=base_url, now=now)
+    badge = build_badge(
+        root, strict=strict, base_url=base_url, now=now, trust_store=trust_store
+    )
     key = _key(badge["name"], badge["version"])
     registry = load_registry(registry_path)
     entry: dict[str, Any] = {

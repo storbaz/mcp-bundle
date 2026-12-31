@@ -64,6 +64,8 @@ PY
 mcp-bundle verify mi-bundle
 ```
 
+`pack` solo incluye `bundle.json` y los ficheros declarados en él. Lo demás que haya en la carpeta (`.env`, `.git`, claves) se queda fuera, y avisa de los ficheros de una skill que no estén declarados.
+
 ## Qué verifica `verify`
 
 | Código | Qué detecta |
@@ -71,7 +73,8 @@ mcp-bundle verify mi-bundle
 | `INTEGRITY_MISMATCH` | El fichero no coincide con su `sha256` pinnado |
 | `INTEGRITY_UNPINNED` | Falta el `sha256` de un fichero: aviso, error si el bundle está firmado, y nunca se instala |
 | `PATH_UNSAFE` | Rutas absolutas, `..`, symlinks que salen del bundle |
-| `SECRET_*` | Claves API, tokens, llaves privadas embebidas |
+| `SECRET_*` | Claves API, tokens, llaves privadas embebidas, en cualquier fichero declarado |
+| `TOO_LARGE_TO_SCAN` | Fichero de más de 2 MB, que no se analiza: aviso, error si es una skill o un subagente |
 | `POISON_INSTRUCTION_OVERRIDE` | "ignore previous instructions…" en descripciones |
 | `POISON_SECRECY` | "don't tell the user…" |
 | `POISON_EXFIL_ENDPOINT` / `POISON_EXFIL_DATA` | Envío de conversación/credenciales a endpoints externos |
@@ -79,7 +82,7 @@ mcp-bundle verify mi-bundle
 | `POISON_TOOL_SHADOWING` | La descripción intenta elegir otra herramienta |
 | `COMMAND_DANGEROUS` / `COMMAND_SHELL_METACHARACTER` | Comandos stdio peligrosos |
 | `UNDECLARED_OUTBOUND` | Hosts en descripciones no declarados en `allowOutbound` |
-| `PIN_OK` / `HMAC_OK` / `ED25519_OK` | Firma (el pin **no** da autenticidad; HMAC/Ed25519 sí) |
+| `PIN_OK` / `HMAC_OK` / `ED25519_OK` | Firma (el pin **no** da autenticidad; HMAC sí; Ed25519 solo con la clave fijada en un trust store) |
 
 El detector de poisoning escanea nombre, descripción **y todos los strings del `inputSchema`**, porque los parámetros son un vector habitual.
 
@@ -121,7 +124,7 @@ Con un trust store, un bundle firmado necesita siempre una clave pineada, aunque
 
 ## Badge y registro mínimo
 
-`badge` convierte el resultado de `verify` en un documento JSON portable (`io.modelcontextprotocol.bundle/badge/0.1`). No guarda rutas locales: incluye `name`, `version`, la huella canónica del manifiesto (`fingerprint`), un `contentDigest` de los artefactos declarados, el resumen de capacidades, los códigos de check y el estado de la firma. `integrityPinned` solo significa integridad; `authenticated` exige HMAC/Ed25519 verificable. Con `--strict`, un warning impide emitir el badge.
+`badge` convierte el resultado de `verify` en un documento JSON portable (`io.modelcontextprotocol.bundle/badge/0.1`). No guarda rutas locales: incluye `name`, `version`, la huella canónica del manifiesto (`fingerprint`), un `contentDigest` de los artefactos declarados, el resumen de capacidades, los códigos de check y el estado de la firma. `integrityPinned` solo significa integridad; `authenticated` exige una firma HMAC válida o una firma Ed25519 cuya clave esté fijada en `--trust-store`. Con `--strict`, un warning impide emitir el badge.
 
 ```json
 {

@@ -62,10 +62,15 @@ def snapshot(raw: dict[str, Any]) -> Snapshot:
 
 def _is_signed(raw: dict[str, Any]) -> bool:
     """A sha256-pin does not count: it says nothing about who published the bundle."""
-    return any(
-        isinstance(s, dict) and s.get("algorithm") in {"ed25519", "hmac-sha256"}
+    return bool(_signing_algorithms(raw))
+
+
+def _signing_algorithms(raw: dict[str, Any]) -> set[str]:
+    return {
+        str(s["algorithm"])
         for s in raw.get("signatures") or []
-    )
+        if isinstance(s, dict) and s.get("algorithm") in {"ed25519", "hmac-sha256"}
+    }
 
 
 def _publisher_keys(raw: dict[str, Any]) -> set[str]:
@@ -221,6 +226,12 @@ def compare_raw(old: dict[str, Any], new: dict[str, Any]) -> Report:
     elif _publisher_keys(old) and _publisher_keys(old) != _publisher_keys(new):
         report.add(
             Finding("warning", "RUG_SIGNER_CHANGED", "bundle is signed with a different key")
+        )
+    elif _signing_algorithms(old) - _signing_algorithms(new):
+        report.add(
+            Finding(
+                "warning", "RUG_SIGNER_CHANGED", "bundle is signed with a different algorithm"
+            )
         )
     return report
 

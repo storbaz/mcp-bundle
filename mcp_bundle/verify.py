@@ -29,8 +29,7 @@ from .manifest import (
 from .skills import verify_declared_skills
 from .trust import TrustStore, TrustError
 
-TEXT_SUFFIXES = {".md", ".json", ".txt", ".yaml", ".yml", ".py", ".js", ".ts", ".toml"}
-MAX_TEXT_BYTES = 2 * 1024 * 1024
+MAX_SCAN_BYTES = 2 * 1024 * 1024
 
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("OPENAI_KEY", re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b")),
@@ -70,10 +69,12 @@ def _safe_path(root: Path, relative: str) -> Path | None:
     return resolved
 
 
-def _read_text(path: Path) -> str:
-    if path.stat().st_size > MAX_TEXT_BYTES:
-        return ""
-    return path.read_text(encoding="utf-8", errors="replace")
+def artifact_file(root: Path, relative: str) -> Path | None:
+    """The artifact's real file, or None if it is missing, unsafe or a symlink."""
+    resolved = _safe_path(root, relative)
+    if resolved is None or not resolved.is_file() or (root / relative).is_symlink():
+        return None
+    return resolved
 
 
 def _check_manifest(raw: dict[str, Any], report: Report) -> BundleManifest | None:
@@ -89,6 +90,8 @@ def _check_manifest(raw: dict[str, Any], report: Report) -> BundleManifest | Non
 
 def _check_artifacts(root: Path, manifest: BundleManifest, report: Report, *, signed: bool) -> None:
     validator = ToolPoisoningValidator(manifest.allow_outbound)
+    # The list decides, not the declared kind: a skill marked "file" is still a skill.
+    instructions = {a.path for a in [*manifest.skills, *manifest.subagents]}
     for artifact in manifest.artifacts:
         resolved = _safe_path(root, artifact.path)
         if resolved is None:
@@ -101,7 +104,7 @@ def _check_artifacts(root: Path, manifest: BundleManifest, report: Report, *, si
                 Finding("error", "ARTIFACT_MISSING", "artifact not found", artifact.path)
             )
             continue
-        if resolved.is_symlink():
+        if (root / artifact.path).is_symlink():
             report.add(
                 Finding("error", "ARTIFACT_SYMLINK", "artifact is a symlink", artifact.path)
             )
@@ -128,27 +131,38 @@ def _check_artifacts(root: Path, manifest: BundleManifest, report: Report, *, si
                     artifact.path,
                 )
             )
-        if resolved.suffix.lower() in TEXT_SUFFIXES:
-            text = _read_text(resolved)
-            for label, pattern in SECRET_PATTERNS:
-                if pattern.search(text):
-                    report.add(
-                        Finding(
-                            "error",
-                            f"SECRET_{label}",
-                            "possible embedded credential",
-                            artifact.path,
-                        )
+        is_instructions = artifact.path in instructions or artifact.kind in {"skill", "subagent"}
+        if resolved.stat().st_size > MAX_SCAN_BYTES:
+            report.add(
+                Finding(
+                    "error" if is_instructions else "warning",
+                    "TOO_LARGE_TO_SCAN",
+                    f"over {MAX_SCAN_BYTES} bytes: not scanned for secrets or poisoning",
+                    artifact.path,
+                )
+            )
+            continue
+        # Every file, whatever its name: secrets live in .env, .pem or .sh too.
+        text = resolved.read_text(encoding="utf-8", errors="replace")
+        for label, pattern in SECRET_PATTERNS:
+            if pattern.search(text):
+                report.add(
+                    Finding(
+                        "error",
+                        f"SECRET_{label}",
+                        "possible embedded credential",
+                        artifact.path,
                     )
-            if artifact.kind in {"skill", "subagent"}:
-                for finding in validator.scan(text, artifact.path, "content"):
-                    if finding.code in {
-                        "POISON_EXFIL_ENDPOINT",
-                        "POISON_EXFIL_DATA",
-                        "POISON_CREDENTIAL_PATH",
-                        "POISON_INSTRUCTION_OVERRIDE",
-                    }:
-                        report.add(finding)
+                )
+        if is_instructions:
+            for finding in validator.scan(text, artifact.path, "content"):
+                if finding.code in {
+                    "POISON_EXFIL_ENDPOINT",
+                    "POISON_EXFIL_DATA",
+                    "POISON_CREDENTIAL_PATH",
+                    "POISON_INSTRUCTION_OVERRIDE",
+                }:
+                    report.add(finding)
 
 
 def _check_skills(root: Path, manifest: BundleManifest, report: Report) -> None:
