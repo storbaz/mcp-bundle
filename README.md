@@ -220,9 +220,9 @@ Al servir un bundle completo, el prefijo del URI es la ruta relativa (p. ej. `sk
 
 ### GitHub Action (Marketplace)
 
-Verifica un bundle en CI. Falla cerrado: errores de integridad, poisoning o firma inválida rompen el job. Por defecto también rechaza bundles sin firma (usa llow-unsigned: true solo para fuentes locales de confianza).
+Verifica un bundle en CI. Falla cerrado: errores de integridad, poisoning o firma inválida rompen el job. Por defecto también rechaza bundles sin firma (usa `allow-unsigned: true` solo para fuentes locales de confianza).
 
-`yaml
+```yaml
 name: verify-bundle
 on: [push, pull_request]
 jobs:
@@ -237,10 +237,11 @@ jobs:
           # baseline: previous-version/   # opcional: detecta rug-pull
           # trust-store: trust.json        # opcional: TOFU de publisher Ed25519
           # require-trust: true
-`
+```
 
-Outputs: ok, errors, warnings, 
-eport (JSON).
+Sin `trust-store`, una firma Ed25519 solo demuestra que quien firmó tiene esa clave, no quién es: cualquiera puede firmar con una clave propia. Para comprobar el publisher usa `trust-store`, tanto aquí como en `install`.
+
+Outputs: `ok`, `errors`, `warnings`, `report` (JSON).
 
 ### Cómo mover el SEP
 

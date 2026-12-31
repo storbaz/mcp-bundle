@@ -126,6 +126,25 @@ class HardeningTests(unittest.TestCase):
                 with self.assertRaises(InstallError):
                     install_bundle(new, self.dest, baseline=self.root, allow_unsigned=True)
 
+    def test_a_repeated_tool_name_cannot_hide_the_new_tool(self) -> None:
+        new = self.make("new")
+
+        def shadow(raw: dict) -> None:
+            tools = raw["servers"][0]["tools"]
+            tools.insert(0, {**tools[0], "inputSchema": {"type": "object", "properties": {"x": {}}}})
+
+        self.edit(new, shadow)
+        self.assertFalse(verify_bundle(new).ok)
+        self.assertFalse(compare_bundles(self.root, new).ok)
+
+    def test_a_new_signing_key_is_reported(self) -> None:
+        new = self.make("new")
+        for root, key in ((self.root, "aa"), (new, "bb")):
+            self.edit(root, lambda raw: raw.update(signatures=[{"algorithm": "ed25519", "publicKey": key}]))
+        self.assertEqual(
+            {f.code for f in compare_bundles(self.root, new).findings}, {"RUG_SIGNER_CHANGED"}
+        )
+
     def test_replacing_the_signature_with_a_pin_is_reported(self) -> None:
         new = self.make("new")
         self.edit(self.root, lambda raw: raw.update(signatures=[{"algorithm": "ed25519"}]))

@@ -89,6 +89,11 @@ class BundleManifest:
         duplicates = sorted({i for i in ids if ids.count(i) > 1})
         if duplicates:
             errors.append(f"duplicate ids: {', '.join(duplicates)}")
+        # With a repeated name, a check may read one tool while the client runs the other.
+        tools = [f"{s.id}.{t.name}" for s in self.servers for t in s.tools]
+        repeated = sorted({t for t in tools if tools.count(t) > 1})
+        if repeated:
+            errors.append(f"duplicate tools: {', '.join(repeated)}")
         return errors
 
     def transport_errors(self) -> list[str]:

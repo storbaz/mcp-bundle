@@ -68,6 +68,14 @@ def _is_signed(raw: dict[str, Any]) -> bool:
     )
 
 
+def _publisher_keys(raw: dict[str, Any]) -> set[str]:
+    return {
+        str(s.get("publicKey", "")).lower().strip()
+        for s in raw.get("signatures") or []
+        if isinstance(s, dict) and s.get("algorithm") == "ed25519"
+    }
+
+
 def _load(root: Path) -> dict[str, Any]:
     return load_raw(root)
 
@@ -80,6 +88,9 @@ def compare_raw(old: dict[str, Any], new: dict[str, Any]) -> Report:
     except ManifestError as exc:
         report.add(Finding("error", "RUG_MANIFEST_INVALID", str(exc)))
         return report
+
+    for error in after.manifest.validate():
+        report.add(Finding("error", "RUG_MANIFEST_INVALID", error))
 
     validator = ToolPoisoningValidator(after.manifest.allow_outbound)
 
@@ -206,6 +217,10 @@ def compare_raw(old: dict[str, Any], new: dict[str, Any]) -> Report:
     if _is_signed(old) and not _is_signed(new):
         report.add(
             Finding("warning", "RUG_SIGNATURE_REMOVED", "bundle is no longer signed")
+        )
+    elif _publisher_keys(old) and _publisher_keys(old) != _publisher_keys(new):
+        report.add(
+            Finding("warning", "RUG_SIGNER_CHANGED", "bundle is signed with a different key")
         )
     return report
 
